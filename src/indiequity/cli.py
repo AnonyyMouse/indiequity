@@ -3,15 +3,18 @@ Command Line Interface (CLI) for indiequity using Typer and Rich.
 
 Commands:
 - indiequity quote <ticker>
-- indiequity ratios <ticker>
+- indiequity ratios <ticker> [--json]
 - indiequity dupont <ticker>
-- indiequity dcf <ticker> [--growth ...] [--wacc ...] [--scenarios] [--reverse]
+- indiequity dcf <ticker> [--growth ...] [--wacc ...] [--scenarios | --reverse] [--json]
 - indiequity screen [--preset ...]
 - indiequity export <ticker>
 - indiequity chart <ticker>
 """
 
-from typing import Optional
+import math
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
+
 import typer
 from rich import print as rprint
 from rich.console import Console
@@ -26,11 +29,9 @@ from indiequity.config import (
     format_crores,
     format_percentage,
 )
-from indiequity.data import fetch_company_data
+from indiequity.data import FinancialProfile, fetch_company_data
 from indiequity.dcf import (
     ForecastAssumptions,
-    InvalidValuationInputError,
-    UnsupportedValuationModelError,
     calculate_dcf,
     calculate_residual_income_valuation,
     reverse_dcf,
@@ -38,6 +39,7 @@ from indiequity.dcf import (
 )
 from indiequity.dupont import decompose_dupont_3stage, decompose_dupont_5stage
 from indiequity.export import export_screener_to_excel, export_to_excel
+from indiequity.json_output import report_json
 from indiequity.ratios import calculate_ratios
 from indiequity.screener import (
     NIFTY_50_TICKERS,
@@ -66,7 +68,7 @@ def version_callback(value: bool):
 
 @app.callback()
 def main(
-    version: Optional[bool] = typer.Option(
+    version: bool | None = typer.Option(
         None,
         "--version",
         "-v",
@@ -76,7 +78,6 @@ def main(
     ),
 ):
     """Indian Equity Research Toolkit for fundamental analysis, DuPont, screening, and DCF valuation."""
-    pass
 
 
 @app.command()
@@ -99,12 +100,32 @@ def quote(symbol: str = typer.Argument(..., help="NSE or BSE stock ticker (e.g. 
     console.print(Panel(content, title=f"[bold green]🇮🇳 {profile.symbol} Profile[/bold green]", border_style="cyan"))
 
 
+@contextmanager
+def _analysis(symbol: str, as_json: bool) -> Iterator[FinancialProfile]:
+    """Keep progress and errors off stdout when a script requests JSON."""
+    status = nullcontext() if as_json else console.status(f"Analyzing {symbol}...")
+    try:
+        with status:
+            profile = fetch_company_data(symbol)
+            if profile.income_stmt.empty or profile.balance_sheet.empty:
+                raise ValueError(f"Missing income statement or balance sheet for {symbol}.")
+            yield profile
+    except (ValueError, OSError) as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+
 @app.command()
-def ratios(symbol: str = typer.Argument(..., help="Stock ticker symbol")):
+def ratios(
+    symbol: str = typer.Argument(..., help="Stock ticker symbol"),
+    as_json: bool = typer.Option(False, "--json", help="Write one JSON object to stdout."),
+):
     """Compute and display comprehensive fundamental financial ratios."""
-    with console.status(f"[bold cyan]Calculating ratios for {symbol}...[/bold cyan]"):
-        profile = fetch_company_data(symbol)
+    with _analysis(symbol, as_json) as profile:
         r = calculate_ratios(profile)
+    if as_json:
+        typer.echo(report_json(profile, "ratios", r))
+        return
 
     table = Table(title=f"Fundamental Ratios: {profile.company_name} ({profile.symbol})", show_header=True, header_style="bold magenta")
     table.add_column("Financial Metric", style="cyan")
@@ -169,21 +190,62 @@ def dupont(
 @app.command()
 def dcf(
     symbol: str = typer.Argument(..., help="Stock ticker symbol"),
-    growth: Optional[float] = typer.Option(None, "--growth", "-g", help="Annual growth rate (e.g. 0.12 for 12%)"),
-    wacc: Optional[float] = typer.Option(None, "--wacc", "-w", help="Discount rate override (e.g. 0.12 for 12%)"),
+    growth: float | None = typer.Option(None, "--growth", "-g", help="Annual growth rate (e.g. 0.12 for 12%)"),
+    wacc: float | None = typer.Option(None, "--wacc", "-w", help="Discount rate override (e.g. 0.12 for 12%)"),
     terminal_growth: float = typer.Option(DEFAULT_TERMINAL_GROWTH_RATE, "--terminal-growth", "-t", help="Perpetual growth rate"),
     years: int = typer.Option(5, "--years", "-y", help="Forecast years (5 or 10)"),
     scenarios: bool = typer.Option(False, "--scenarios", help="Run Bear, Base, and Bull valuation scenarios"),
     reverse: bool = typer.Option(False, "--reverse", help="Run Reverse DCF solving for market-implied growth"),
+    as_json: bool = typer.Option(False, "--json", help="Write one JSON object to stdout."),
 ):
-    """Run FCFF DCF Valuation with explicit forecasts, WACC, and 2D sensitivity table."""
-    with console.status(f"[bold cyan]Analyzing {symbol}...[/bold cyan]"):
-        profile = fetch_company_data(symbol)
+    """Run discounted cash flow or the residual income model for lenders."""
+    if reverse and scenarios:
+        raise typer.BadParameter("Choose either --reverse or --scenarios.")
+    if years not in (5, 10):
+        raise typer.BadParameter("--years must be 5 or 10.")
+    if any(v is not None and not math.isfinite(v) for v in (growth, wacc, terminal_growth)):
+        raise typer.BadParameter("Growth and discount rates must be finite.")
+    if (reverse or scenarios) and years != 5:
+        raise typer.BadParameter("Reverse and scenario analyses use five years.")
+    if reverse and growth is not None:
+        raise typer.BadParameter("--reverse solves for growth. Omit --growth.")
+    if scenarios and (wacc is not None or terminal_growth != DEFAULT_TERMINAL_GROWTH_RATE):
+        raise typer.BadParameter("--scenarios sets its own WACC and terminal growth.")
 
-    if profile.is_financial_institution():
+    with _analysis(symbol, as_json) as profile:
+        if profile.is_financial_institution():
+            if reverse or scenarios or growth is not None or wacc is not None:
+                raise typer.BadParameter(
+                    "Lenders use residual income. Omit --reverse, --scenarios, --growth and --wacc."
+                )
+            mode = "residual_income"
+            result = calculate_residual_income_valuation(
+                profile, forecast_years=years, terminal_growth_rate=terminal_growth
+            )
+        elif reverse:
+            mode = "reverse"
+            result = reverse_dcf(profile, wacc=wacc, terminal_growth_rate=terminal_growth)
+        elif scenarios:
+            mode = "scenarios"
+            result = run_scenario_analysis(profile, base_growth=growth)
+        else:
+            mode = "dcf"
+            assumptions = ForecastAssumptions(
+                forecast_years=years,
+                revenue_growth_rates=[growth] * years if growth is not None else None,
+                wacc_override=wacc,
+                terminal_growth_rate=terminal_growth,
+            )
+            result = calculate_dcf(profile, forecast_years=years, assumptions=assumptions)
+
+    if as_json:
+        typer.echo(report_json(profile, mode, result))
+        return
+
+    if mode == "residual_income":
         console.print(f"[bold yellow]⚠️ {profile.company_name} is a Financial Institution ({profile.sector} / {profile.industry}).[/bold yellow]")
         console.print("[dim]Industrial FCFF/WACC DCF cannot be applied to banks/NBFCs because debt is operating funding. Running Residual Income Model (RIM)...[/dim]")
-        rim = calculate_residual_income_valuation(profile)
+        rim = result
 
         table = Table(title=f"Residual Income Valuation: {profile.company_name} ({profile.symbol})", header_style="bold blue")
         table.add_column("Metric", style="cyan")
@@ -200,8 +262,8 @@ def dcf(
         console.print(table)
         return
 
-    if reverse:
-        res = reverse_dcf(profile, wacc=wacc, terminal_growth_rate=terminal_growth)
+    if mode == "reverse":
+        res = result
         rev_table = Table(title=f"Reverse DCF: Market-Implied Expectations for {profile.symbol}", header_style="bold magenta")
         rev_table.add_column("Metric", style="cyan")
         rev_table.add_column("Value", style="bold white", justify="right")
@@ -211,8 +273,8 @@ def dcf(
         console.print(rev_table)
         return
 
-    if scenarios:
-        scen_results = run_scenario_analysis(profile, base_growth=growth)
+    if mode == "scenarios":
+        scen_results = result
         s_table = Table(title=f"Scenario Valuation Analysis: {profile.symbol}", header_style="bold green")
         s_table.add_column("Scenario", style="bold cyan")
         s_table.add_column("WACC", justify="right")
@@ -234,15 +296,7 @@ def dcf(
         console.print(s_table)
         return
 
-    # Standard DCF run
-    asm = ForecastAssumptions(
-        forecast_years=years,
-        revenue_growth_rates=[growth] * years if growth is not None else None,
-        wacc_override=wacc,
-        terminal_growth_rate=terminal_growth,
-    )
-    res = calculate_dcf(profile, forecast_years=years, assumptions=asm)
-
+    res = result
     # 1. Forecast Schedule Table
     f_table = Table(title=f"{years}-Year Explicit Financial Forecasts: {profile.symbol}", header_style="bold cyan")
     f_table.add_column("Year", justify="center")
@@ -312,7 +366,7 @@ def dcf(
 def screen(
     universe: str = typer.Option("smallcap", "--universe", "-u", help="'smallcap' or 'nifty50'"),
     preset: str = typer.Option("quality-smallcap", "--preset", "-p", help="'quality-smallcap', 'deep-value', or 'high-compounder'"),
-    export: Optional[str] = typer.Option(None, "--export", "-e", help="Optional path to save Excel results (e.g. screener.xlsx)"),
+    export: str | None = typer.Option(None, "--export", "-e", help="Optional path to save Excel results (e.g. screener.xlsx)"),
 ):
     """Run fundamental stock screener across an Indian stock universe."""
     tickers = NIFTY_50_TICKERS if universe.lower() == "nifty50" else NIFTY_SMALLCAP_PRESET

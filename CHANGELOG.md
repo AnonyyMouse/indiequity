@@ -2,6 +2,24 @@
 
 All notable changes to `indiequity` will be documented in this file.
 
+## [0.3.0] - 2026-12-27
+
+### Added
+
+- `indiequity ratios` and `indiequity dcf` accept `--json` for scripts. Reports include the selected model, fiscal period, feed warnings and raw calculation results. See [#5](https://github.com/AnonyyMouse/indiequity/issues/5).
+- GitHub Actions runs offline tests and checks the installed CLI on Python 3.10, 3.12 and 3.14.
+
+### Changed
+
+- `RatioMetrics.total_assets` returns the reported balance sheet total, or `None` if absent. Earlier versions returned current assets.
+- A combined cash and short-term investments line counts once in both balance sheet periods. When only the combined line is available, the full amount stays in the cash bucket.
+- Missing or zero interest expense yields `None` for coverage. Screens with a minimum coverage threshold now exclude these entries. Older versions could report 999×.
+- The CLI rejects incompatible valuation flags and missing primary statements. Bank valuations now respect `--years` and `--terminal-growth`.
+
+## [0.2.2] - 2026-11-11
+
+- Added `indiequity --version`, its short form `-v` and CLI tests.
+
 ## [0.2.1] - Final Financial Methodology Corrections & Validation
 ### Fixed & Corrected
 - **Residual Income Retention Ratio (Phase 1)**: Corrected sustainable growth identity to `RetentionRatio = g / ROE` and `PayoutRatio = 1 - (g / ROE)`. Book value accretion, EPS, dividends, and residual income now reconcile exactly to perpetual growth identities.

@@ -13,7 +13,7 @@ Provides standardized, audited implementations for:
 """
 
 from dataclasses import dataclass, field
-from typing import List, Optional
+
 from indiequity.data import FinancialProfile
 
 
@@ -48,7 +48,7 @@ class WorkingCapitalMetrics:
     current_lease_liabilities: float
     operating_current_liabilities: float
     operating_nwc: float
-    prev_operating_nwc: Optional[float]
+    prev_operating_nwc: float | None
     change_in_operating_nwc: float
 
 
@@ -57,7 +57,7 @@ class RatioMetrics:
     """Container holding computed financial, capital structure, and valuation ratios."""
     symbol: str
     company_name: str
-    period_date: Optional[str]
+    period_date: str | None
 
     # Statement Items
     revenue: float
@@ -76,26 +76,23 @@ class RatioMetrics:
     working_capital: WorkingCapitalMetrics
 
     # Computed Return & Solvency Ratios
-    roe: Optional[float]
-    roce: Optional[float]
-    roic: Optional[float]
-    debt_to_equity: Optional[float]
-    total_debt_to_equity: Optional[float]
-    interest_coverage: Optional[float]
-    fcf_yield: Optional[float]
-    ev_to_ebitda: Optional[float]
-    net_profit_margin: Optional[float]
-    operating_margin: Optional[float]
-    asset_turnover: Optional[float]
+    roe: float | None
+    roce: float | None
+    roic: float | None
+    debt_to_equity: float | None
+    total_debt_to_equity: float | None
+    interest_coverage: float | None
+    fcf_yield: float | None
+    ev_to_ebitda: float | None
+    net_profit_margin: float | None
+    operating_margin: float | None
+    asset_turnover: float | None
 
-    # Accounting Warnings
-    warnings: List[str] = field(default_factory=list)
+    # Keep new fields after warnings for existing positional constructors.
+    warnings: list[str] = field(default_factory=list)
+    total_assets: float | None = None
 
     # Convenience backward-compatible properties
-    @property
-    def total_assets(self) -> float:
-        return self.working_capital.current_assets  # used as fallback in legacy callers
-
     @property
     def total_debt(self) -> float:
         return self.capital_structure.total_interest_bearing_debt
@@ -127,6 +124,29 @@ class RatioMetrics:
     @property
     def free_cash_flow(self) -> float:
         return self.free_cash_flow_reported
+
+
+def _liquid_assets(profile: FinancialProfile, period: int) -> tuple[float, float]:
+    """Split a combined cash line only when a component is missing.
+
+    If only the aggregate is available, keep it in the cash bucket so the
+    total still reconciles. A reported zero is a known component.
+    """
+    bs = profile.balance_sheet
+    cash = profile.get_latest(bs, ["Cash And Cash Equivalents", "Cash"], period_idx=period)
+    investments = profile.get_latest(
+        bs, ["Other Short Term Investments", "Short Term Investments"], period_idx=period
+    )
+    if cash is None or investments is None:
+        combined = profile.get_latest(
+            bs, ["Cash Cash Equivalents And Short Term Investments"], period_idx=period
+        )
+        if combined is not None:
+            if cash is None:
+                cash = max(0.0, combined - (investments or 0.0))
+            else:
+                investments = max(0.0, combined - cash)
+    return cash or 0.0, investments or 0.0
 
 
 def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
@@ -182,7 +202,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     fcf_reported = cfo - capex
 
     # 3. Balance Sheet Items & Capital Structure (Period 0)
-    total_assets = profile.get_latest(bs, ["Total Assets"], default=0.0)
+    total_assets = profile.get_latest(bs, ["Total Assets"])
     current_assets = profile.get_latest(bs, ["Current Assets", "Total Current Assets"], default=0.0)
     current_liabilities = profile.get_latest(bs, ["Current Liabilities", "Total Current Liabilities"], default=0.0)
     total_equity = profile.get_latest(bs, [
@@ -216,16 +236,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     total_leases = current_leases + lt_leases
 
     # Cash and short-term liquid investments
-    cash = profile.get_latest(bs, [
-        "Cash And Cash Equivalents",
-        "Cash Cash Equivalents And Short Term Investments",
-        "Cash",
-    ], default=0.0)
-
-    short_term_inv = profile.get_latest(bs, [
-        "Other Short Term Investments",
-        "Short Term Investments",
-    ], default=0.0)
+    cash, short_term_inv = _liquid_assets(profile, period=0)
     total_cash_liquid = cash + short_term_inv
 
     # Other claims
@@ -268,8 +279,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     change_in_nwc = 0.0
     if len(bs.columns) > 1:
         prev_ca = profile.get_latest(bs, ["Current Assets", "Total Current Assets"], default=0.0, period_idx=1)
-        prev_cash = profile.get_latest(bs, ["Cash And Cash Equivalents", "Cash"], default=0.0, period_idx=1)
-        prev_inv = profile.get_latest(bs, ["Other Short Term Investments", "Short Term Investments"], default=0.0, period_idx=1)
+        prev_cash, prev_inv = _liquid_assets(profile, period=1)
         prev_cl = profile.get_latest(bs, ["Current Liabilities", "Total Current Liabilities"], default=0.0, period_idx=1)
         prev_st_debt = profile.get_latest(bs, ["Current Debt", "Short Term Debt"], default=0.0, period_idx=1)
         prev_leases = profile.get_latest(bs, ["Current Capital Lease Obligation", "Current Lease Liabilities"], default=0.0, period_idx=1)
@@ -305,7 +315,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     roe = (net_income / total_equity) if total_equity > 0 else None
 
     # ROCE = EBIT / (Total Assets - Current Liabilities)
-    capital_employed = total_assets - current_liabilities
+    capital_employed = total_assets - current_liabilities if total_assets is not None else 0.0
     roce = (ebit / capital_employed) if capital_employed > 0 else None
 
     # Invested Capital = Total Equity + Debt + Leases - Cash
@@ -317,7 +327,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     total_debt_to_equity = ((total_debt + total_leases) / total_equity) if total_equity > 0 else None
 
     # Interest coverage
-    interest_coverage = (ebit / interest_expense) if interest_expense > 0 else (999.0 if ebit > 0 else None)
+    interest_coverage = (ebit / interest_expense) if interest_expense > 0 else None
 
     # FCF Yield
     fcf_yield = (fcf_reported / market_cap) if market_cap > 0 else None
@@ -328,12 +338,13 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     # Margins
     operating_margin = (ebit / revenue) if revenue > 0 else None
     net_profit_margin = (net_income / revenue) if revenue > 0 else None
-    asset_turnover = (revenue / total_assets) if total_assets > 0 else None
+    asset_turnover = revenue / total_assets if total_assets is not None and total_assets > 0 else None
 
     return RatioMetrics(
         symbol=profile.symbol,
         company_name=profile.company_name,
         period_date=period_date,
+        total_assets=total_assets,
         revenue=revenue,
         ebit=ebit,
         ebitda=ebitda,

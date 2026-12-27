@@ -1,78 +1,96 @@
-# indiequity: Indian Equity Research Toolkit
+# indiequity
 
-A Python library designed for small-cap and mid-cap equity research on Indian markets (NSE & BSE).
+[![Tests](https://github.com/AnonyyMouse/indiequity/actions/workflows/tests.yml/badge.svg)](https://github.com/AnonyyMouse/indiequity/actions/workflows/tests.yml)
+[![PyPI version](https://img.shields.io/pypi/v/indiequity.svg)](https://pypi.org/project/indiequity/)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-## Key Features
-- **Public Data Ingestion**: Seamless financial statement retrieval for NSE and BSE tickers with local SQLite caching.
-- **Fundamental Ratios**: Return on Capital Employed (ROCE), Return on Equity (ROE), Debt-to-Equity, Interest Coverage, and FCF Yield.
-- **DuPont Analysis**: 3-Stage and 5-Stage Return on Equity decomposition.
-- **Stock Screener**: Configurable screening filters and built-in strategy presets (`Quality Smallcap`, `Deep Value`, `High Compounder`).
-- **5-Year FCFF DCF Valuation**: Enterprise value and intrinsic equity value per share with a 2D sensitivity grid (WACC vs. Terminal Growth Rate).
-- **Export & Visualization**: Publication-grade charts and multi-tab formatted Excel workbooks (`.xlsx`).
-- **Command Line & Notebook Interfaces**: Clean CLI powered by Rich and Typer, plus interactive Jupyter tutorial notebooks.
+Research Indian equities from Python or the terminal. Fetch NSE and BSE statements, inspect the inputs behind a ratio, and compare cash flow scenarios in rupees. Use the same calculations in a notebook, a shell pipeline or an Excel report.
 
-## Installation
+## Install
+
+Use Python 3.10 or later in a virtual environment. To get the JSON commands and ratio fixes in **0.3.0**, install the GitHub release.
 
 ```bash
-pip install indiequity
+python -m pip install "https://github.com/AnonyyMouse/indiequity/archive/refs/tags/v0.3.0.zip"
+indiequity --version
 ```
 
-Or install in development mode from source:
-```bash
-git clone https://github.com/AnonyyMouse/indiequity.git
-cd indiequity
-pip install -e .
-```
+For the [latest PyPI build](https://pypi.org/project/indiequity/), run `python -m pip install indiequity`. Check the installed version before using new flags.
 
-## Quickstart
+## Try a calculation offline
 
-### Python API
+A manufacturer earns ₹200 crore before interest and tax. Depreciation adds back ₹40 crore, capital expenditure costs ₹70 crore, and another ₹20 crore goes into working capital. At a 25% tax rate, how much free cash flow is left for the firm?
+
 ```python
 import indiequity as ie
 
-# 1. Fetch public financial profile
-profile = ie.fetch_company_data("ITC")
-
-# 2. Compute key financial ratios
-ratios = ie.calculate_ratios(profile)
-print(f"Company:   {profile.company_name}")
-print(f"Mcap:      {ie.format_crores(ratios.market_cap)}")
-print(f"ROCE:      {ie.format_percentage(ratios.roce)}")
-print(f"ROE:       {ie.format_percentage(ratios.roe)}")
-
-# 3. 5-Stage DuPont Decomposition
-dupont = ie.decompose_dupont_5stage(profile)
-print(f"Operating Margin: {ie.format_percentage(dupont.operating_margin)}")
-print(f"Tax Burden:       {dupont.tax_burden:.2f}x")
-print(f"Interest Burden:  {dupont.interest_burden:.2f}x")
-
-# 4. DCF Valuation & Sensitivity Analysis
-dcf = ie.calculate_dcf(profile, forecast_years=5, terminal_growth_rate=0.05)
-print(f"Intrinsic Value: ₹{dcf.intrinsic_value_per_share:,.2f} per share")
-print(dcf.sensitivity_table)
+# All amounts in this example use the same unit, ₹ crore.
+cash_flow = ie.calculate_fcff_item(
+    ebit=200,
+    tax_rate=0.25,
+    depreciation_and_amortization=40,
+    capex=70,
+    change_in_operating_nwc=20,
+)
+assert cash_flow == 100
 ```
 
-### Command Line Interface (CLI)
+Change the last input to `-20` to model a release of working capital. Cash flow rises to ₹140 crore. This example runs without a market feed.
+
+## Look up a company
+
+Bare symbols use NSE. An explicit `.NS` or `.BO` suffix selects the exchange. These commands use `yfinance` and need network access on the first run.
+
 ```bash
-# View company ratios
-indiequity ratios ITC
-
-# View 5-stage DuPont decomposition
-indiequity dupont ITC --stages 5
-
-# Run 5-Year DCF with sensitivity table
-indiequity dcf ITC
-
-# Run stock screener
-indiequity screen --universe smallcap --preset quality-smallcap
-
-# Export complete research report to Excel
-indiequity export ITC --output itc_report.xlsx
+indiequity ratios TCS
+indiequity dupont TCS.BO --stages 5
+indiequity dcf TCS --years 5 --growth 0.08 --wacc 0.12
+indiequity dcf TCS --scenarios
+indiequity export TCS --output tcs.xlsx
 ```
 
-## Known Limitations & Disclaimer
-- **Data Source**: Fundamental statements are sourced from public market feeds via `yfinance`. Corporate restructurings or unaudited quarterly results may occasionally require cross-checking with official BSE/NSE filings.
-- **Educational / Research Use Only**: This toolkit is created by equity research students for educational, academic, and screening purposes. It does not constitute investment advice or SEBI-registered advisory recommendations.
+The rates above are illustrative. Use `indiequity --help` to find the screener, charts and other commands.
 
-## License
-Distributed under the MIT License. See `LICENSE` for details.
+```python
+import indiequity as ie
+
+profile = ie.fetch_company_data("TCS")
+metrics = ie.calculate_ratios(profile)
+print(profile.symbol, metrics.period_date)
+print("Market cap", ie.format_crores(metrics.market_cap))
+print("ROCE", ie.format_percentage(metrics.roce))
+print("Warnings", metrics.warnings)
+```
+
+## Feed a script with JSON
+
+```bash
+indiequity ratios TCS --json > ratios.json
+python -c 'import json; r = json.load(open("ratios.json")); print(r["symbol"], r["result"]["roe"])'
+indiequity dcf TCS --json > valuation.json
+```
+
+Check the exit status before reading a report. Success writes one JSON object to stdout. Errors go to stderr and return a nonzero exit code. A version 1 report has `schema_version`, `symbol`, `period_end`, `currency`, `data_quality_warnings`, `mode` and `result`. Monetary amounts use base currency units. A ratio of `0.15` means 15%. Undefined ratios and invalid sensitivity cells appear as `null`.
+
+| Command with `--json` | Mode | Example path within `result` |
+| --- | --- | --- |
+| `ratios TCS` | `ratios` | `capital_structure.market_cap` |
+| `dcf TCS` | `dcf` | `bridge.intrinsic_value_per_share` |
+| `dcf TCS --scenarios` | `scenarios` | `Base.annual_forecasts[0].fcff` |
+| `dcf TCS --reverse` | `reverse` | `implied_5y_cagr` |
+| `dcf ICICIBANK` | `residual_income` | `book_value_per_share` |
+
+The DCF sensitivity grid stores WACC row labels in `index`, terminal growth labels in `columns`, and the corresponding values in `data`. Reverse and scenario analyses each use five years.
+
+## Know the limits
+
+- Industrial DCF uses free cash flow to the firm. For banks and lending NBFCs the CLI selects residual income. The toolkit declines a single DCF for classified conglomerates such as ITC and for asset managers.
+- The local SQLite cache lasts 24 hours. In Python, pass `use_cache=False` to `fetch_company_data` to request fresh data.
+- Public feeds can lag filings, omit line items or mix reporting periods. Some calculations use estimates or zero defaults. Check the period, source statements, warnings and assumptions before comparing results. The built-in ticker lists are examples and can go out of date.
+- This project is for research and education. It does not provide investment advice.
+
+## Contribute
+
+Start with the [contributor guide](CONTRIBUTING.md) or [open issues](https://github.com/AnonyyMouse/indiequity/issues). A small, anonymized statement that reproduces a calculation error is especially helpful.
+
+[Changelog](CHANGELOG.md) · [Security policy](SECURITY.md) · [MIT license](https://github.com/AnonyyMouse/indiequity/blob/main/LICENSE)

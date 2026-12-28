@@ -73,8 +73,8 @@ from indiequity.screener import (
     StockScreener,
 )
 
-__version__ = "0.4.0"
-__author__ = "Ayush"
+__version__ = "0.4.1"
+__author__ = "AnonyyMouse"
 
 __all__ = [
     "__version__",

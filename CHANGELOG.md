@@ -2,6 +2,13 @@
 
 All notable changes to `indiequity` will be documented in this file.
 
+## Unreleased
+
+### Fixed
+
+- A company with no usable market cap could pass a small-cap screen. Active filters now reject missing or non-finite inputs, explain the failure in `Notes` and still accept a genuine zero ratio at an inclusive threshold. Missing quotes appear as blank cells in screen exports and `N/A` in the CLI.
+- When the feed omits enterprise value, the calculation needs a market cap or a valid price and share count. Net debt alone used to produce a misleading EV/EBITDA. Check for `None` in the market cap and enterprise value fields of calculated ratios, or `null` in JSON. A reported enterprise value is still usable on its own.
+
 ## [0.4.1] - 2026-12-28
 
 ### Installation

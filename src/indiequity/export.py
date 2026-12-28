@@ -12,7 +12,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 import pandas as pd
 
-from indiequity.config import CRORE_DIVISOR, format_crores, format_percentage
+from indiequity.config import CRORE_DIVISOR, format_crores, format_percentage, format_share_price
 from indiequity.data import FinancialProfile
 from indiequity.dcf import DCFResult
 from indiequity.dupont import DuPont3Stage, DuPont5Stage
@@ -62,7 +62,7 @@ def export_to_excel(
 
     ratios_data = [
         ("Market Capitalization", format_crores(cs.market_cap)),
-        ("Current Share Price", f"₹{profile.current_price:,.2f}"),
+        ("Current Share Price", format_share_price(profile.current_price)),
         ("Enterprise Value", format_crores(cs.enterprise_value)),
         ("Total Revenue", format_crores(ratios.revenue)),
         ("Operating Profit (EBIT)", format_crores(ratios.ebit)),

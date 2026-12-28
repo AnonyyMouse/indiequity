@@ -13,7 +13,9 @@ Provides standardized, audited implementations for:
 """
 
 from dataclasses import dataclass, field
+from math import isfinite
 
+from indiequity.config import positive_quote
 from indiequity.data import FinancialProfile
 
 
@@ -32,8 +34,8 @@ class CapitalStructure:
     minority_interest: float
     preferred_stock: float
     total_stockholders_equity: float
-    market_cap: float
-    enterprise_value: float
+    market_cap: float | None
+    enterprise_value: float | None
 
 
 @dataclass
@@ -110,11 +112,11 @@ class RatioMetrics:
         return self.capital_structure.cash_and_equivalents
 
     @property
-    def market_cap(self) -> float:
+    def market_cap(self) -> float | None:
         return self.capital_structure.market_cap
 
     @property
-    def enterprise_value(self) -> float:
+    def enterprise_value(self) -> float | None:
         return self.capital_structure.enterprise_value
 
     @property
@@ -249,12 +251,27 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     minority_interest = profile.get_latest(bs, ["Minority Interest", "Non Controlling Interest"], default=0.0)
     preferred_stock = profile.get_latest(bs, ["Preferred Stock", "Preferred Equity"], default=0.0)
 
-    market_cap = profile.market_cap
-    if market_cap <= 0 and profile.current_price > 0 and profile.shares_outstanding > 0:
-        market_cap = profile.current_price * profile.shares_outstanding
+    market_cap = positive_quote(profile.market_cap)
+    if market_cap is None:
+        price = positive_quote(profile.current_price)
+        shares = positive_quote(profile.shares_outstanding)
+        if price is not None and shares is not None:
+            market_cap = positive_quote(price * shares)
+    if market_cap is None:
+        warnings.append("Market cap unavailable. FCF yield requires a market cap.")
 
     net_debt = total_debt + total_leases - total_cash_liquid
-    enterprise_value = profile.raw_info.get("enterpriseValue") or (market_cap + net_debt + minority_interest + preferred_stock)
+    # A reported EV is usable independently. Net debt alone cannot replace EV.
+    reported_ev = profile.raw_info.get("enterpriseValue")
+    try:
+        enterprise_value = float(reported_ev)
+    except (TypeError, ValueError):
+        enterprise_value = None
+    if not enterprise_value or not isfinite(enterprise_value):
+        enterprise_value = (
+            market_cap + net_debt + minority_interest + preferred_stock
+            if market_cap is not None else None
+        )
 
     cap_struct = CapitalStructure(
         short_term_debt=st_debt,
@@ -270,7 +287,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
         preferred_stock=preferred_stock,
         total_stockholders_equity=total_equity,
         market_cap=market_cap,
-        enterprise_value=float(enterprise_value),
+        enterprise_value=enterprise_value,
     )
 
     # 4. Operating Working Capital (Excluding Cash & Financing Items)
@@ -338,13 +355,14 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     # FCF Yield
     fcf_yield = (
         fcf_reported / market_cap
-        if market_cap > 0 and fcf_reported is not None else None
+        if market_cap is not None and fcf_reported is not None else None
     )
 
     # EV / EBITDA
     ev_to_ebitda = (
         enterprise_value / ebitda
-        if ebitda is not None and ebitda > 0 and enterprise_value > 0 else None
+        if ebitda is not None and ebitda > 0 and enterprise_value is not None and enterprise_value > 0
+        else None
     )
 
     # Margins

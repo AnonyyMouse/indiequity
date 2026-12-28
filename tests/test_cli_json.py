@@ -49,6 +49,35 @@ def test_json_ratios(company: FinancialProfile):
     assert metrics["interest_coverage"] is None
 
 
+def test_unavailable_market_inputs_across_reports(company: FinancialProfile, tmp_path):
+    """Missing equity value must not turn debt into a low EV/EBITDA multiple."""
+    from openpyxl import load_workbook
+
+    company.market_cap = 0
+    company.current_price = 0
+    company.raw_info.clear()
+    metrics = _report("ratios", "BHARATPRE")["result"]
+    for field in ("market_cap", "enterprise_value"):
+        assert metrics["capital_structure"][field] is None
+    assert metrics["ev_to_ebitda"] is None
+    assert metrics["fcf_yield"] is None
+    assert any("Market cap unavailable" in warning for warning in metrics["warnings"])
+
+    quote = runner.invoke(cli.app, ["quote", "BHARATPRE"])
+    assert quote.exit_code == 0, quote.output
+    path = tmp_path / "report.xlsx"
+    export = runner.invoke(cli.app, ["export", "BHARATPRE", "--output", str(path)])
+    assert export.exit_code == 0, export.output
+    book = load_workbook(path, read_only=True)
+    try:
+        rows = dict(book.worksheets[0].iter_rows(max_col=2, values_only=True))
+        for label in ("Market Capitalization", "Enterprise Value", "Current Share Price"):
+            assert rows[label] == "N/A"
+            assert f"{label}: N/A" in quote.stdout
+    finally:
+        book.close()
+
+
 def test_json_dcf(company: FinancialProfile):
     """A low discount rate produces undefined cells, which must be JSON null."""
     report = _report("dcf", "BHARATPRE", "--wacc", "0.06", "--years", "10")

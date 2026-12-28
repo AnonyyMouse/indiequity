@@ -6,6 +6,7 @@ and ticker suffix rules for the National Stock Exchange (NSE) and
 Bombay Stock Exchange (BSE).
 """
 
+from math import isfinite
 from typing import Union
 
 # Indian Market Benchmark Defaults (Yields & Risk Premiums)
@@ -29,7 +30,24 @@ BSE_SUFFIX: str = ".BO"
 CRORE_DIVISOR: float = 10_000_000.0
 
 
-def format_crores(value: Union[int, float], decimals: int = 2) -> str:
+def positive_quote(value: float | None) -> float | None:
+    """Accept positive prices, market caps and share counts. The feed uses zero for missing quotes."""
+    if value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if isfinite(number) and number > 0 else None
+
+
+def format_share_price(value: float | None) -> str:
+    """Render unavailable prices consistently in quotes and workbooks."""
+    price = positive_quote(value)
+    return f"₹{price:,.2f}" if price is not None else "N/A"
+
+
+def format_crores(value: int | float | None, decimals: int = 2) -> str:
     """
     Format a raw Indian Rupee (INR) amount into Crores (₹ Cr) with Indian comma grouping.
 

@@ -29,6 +29,7 @@ from indiequity.config import (
     DEFAULT_TERMINAL_GROWTH_RATE,
     format_crores,
     format_percentage,
+    format_share_price,
 )
 from indiequity.data import FinancialProfile, fetch_company_data
 from indiequity.dcf import (
@@ -89,7 +90,7 @@ def quote(symbol: str = typer.Argument(..., help="NSE or BSE stock ticker (e.g. 
 
     content = f"""[bold white]Company:[/bold white] {profile.company_name} ({profile.symbol})
 [bold white]Sector / Industry:[/bold white] {profile.sector} | {profile.industry}
-[bold white]Current Share Price:[/bold white] ₹{profile.current_price:,.2f}
+[bold white]Current Share Price:[/bold white] {format_share_price(profile.current_price)}
 [bold white]Market Capitalization:[/bold white] {format_crores(ratios.market_cap)}
 [bold white]Enterprise Value:[/bold white] {format_crores(ratios.enterprise_value)}
 [bold white]Beta:[/bold white] {profile.beta if profile.beta is not None else 'N/A'}
@@ -407,7 +408,7 @@ def screen(
 
     for _, row in df.iterrows():
         status = "[green]PASS[/green]" if row["Passed"] else "[red]FAIL[/red]"
-        mcap = f"₹{row['Market Cap (₹ Cr)']:,.1f}" if row["Market Cap (₹ Cr)"] else "N/A"
+        mcap = f"₹{row['Market Cap (₹ Cr)']:,.1f}" if pd.notna(row["Market Cap (₹ Cr)"]) else "N/A"
         roce = f"{row['ROCE (%)']:.1f}%" if pd.notna(row["ROCE (%)"]) else "N/A"
         de = f"{row['D/E']:.2f}" if pd.notna(row["D/E"]) else "N/A"
         table.add_row(row["Symbol"], mcap, roce, de, status, row["Notes"])

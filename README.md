@@ -8,14 +8,14 @@ Research Indian equities from Python or the terminal. Fetch NSE and BSE statemen
 
 ## Install
 
-Use Python 3.10 or later in a virtual environment. For fiscal-date checks and the offline notebook, install **0.4.0** from GitHub.
+Use Python 3.10 or later in a virtual environment. Install or upgrade from [PyPI](https://pypi.org/project/indiequity/).
 
 ```bash
-python -m pip install "https://github.com/AnonyyMouse/indiequity/archive/refs/tags/v0.4.0.zip"
+python -m pip install --upgrade "indiequity>=0.4.1"
 indiequity --version
 ```
 
-For the [latest PyPI build](https://pypi.org/project/indiequity/), run `python -m pip install indiequity`. Check the installed version before using new flags.
+For a repeatable setup, pin the version with `python -m pip install indiequity==0.4.1`. The [GitHub release](https://github.com/AnonyyMouse/indiequity/releases/tag/v0.4.1) also includes source code and installation instructions.
 
 ## Why a 30% return can turn into 10%
 

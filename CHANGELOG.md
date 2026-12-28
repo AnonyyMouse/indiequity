@@ -2,6 +2,14 @@
 
 All notable changes to `indiequity` will be documented in this file.
 
+## [0.4.1] - 2026-12-28
+
+### Installation
+
+- Install or upgrade from PyPI with `python -m pip install --upgrade "indiequity>=0.4.1"`. Check the installed version with `indiequity --version`.
+- Stable releases now build and test the wheel before publishing to PyPI. The calculations are unchanged from 0.4.0.
+- If you are upgrading from 0.2.2, review the JSON options and the changes to fiscal dates and missing inputs below.
+
 ## [0.4.0] - 2026-12-28
 
 ### Fixed

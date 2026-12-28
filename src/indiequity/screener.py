@@ -7,10 +7,11 @@ across predefined Indian stock universes.
 """
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import Callable, List, Optional
 import pandas as pd
 
-from indiequity.config import CRORE_DIVISOR, format_crores, format_percentage
+from indiequity.config import CRORE_DIVISOR, positive_quote
 from indiequity.data import FinancialProfile, fetch_company_data
 from indiequity.ratios import RatioMetrics, calculate_ratios
 
@@ -72,6 +73,19 @@ PRESET_HIGH_COMPOUNDER = ScreenerCriteria(
 )
 
 
+def _market_cap_cr(metrics: RatioMetrics) -> float | None:
+    """Convert a usable market cap to crores before applying the screen."""
+    value = positive_quote(metrics.market_cap)
+    return value / CRORE_DIVISOR if value is not None else None
+
+
+def _display_number(value: float | None, scale: int = 1) -> float | None:
+    """Round for display only after evaluating the unrounded inputs."""
+    if pd.isna(value) or not isfinite(value):
+        return None
+    return round(value * scale, 2)
+
+
 class StockScreener:
     """
     Executes multi-criteria fundamental screening across Indian stocks.
@@ -88,55 +102,40 @@ class StockScreener:
             Tuple of (passed: bool, failure_reasons: list[str])
         """
         c = self.criteria
-        failures = []
+        failures: list[str] = []
 
-        mcap_cr = metrics.market_cap / CRORE_DIVISOR
+        def check(
+            label: str,
+            value: float | None,
+            limit: float | None,
+            template: str,
+            *,
+            maximum: bool = False,
+        ) -> None:
+            if limit is None:
+                return
+            if not isfinite(limit):
+                raise ValueError(f"{label} threshold must be finite")
+            target = template.format(limit)
+            if pd.isna(value) or not isfinite(value):
+                bound = "maximum" if maximum else "minimum"
+                failures.append(f"{label} unavailable ({bound} {target})")
+            elif (value > limit if maximum else value < limit):
+                operator = ">" if maximum else "<"
+                failures.append(f"{label} {template.format(value)} {operator} {target}")
 
-        if c.min_roce is not None:
-            if metrics.roce is None or metrics.roce < c.min_roce:
-                val = f"{metrics.roce * 100:.1f}%" if metrics.roce is not None else "N/A"
-                failures.append(f"ROCE {val} < {c.min_roce * 100:.1f}%")
+        check("ROCE", metrics.roce, c.min_roce, "{:.1%}")
+        check("ROE", metrics.roe, c.min_roe, "{:.1%}")
+        check("D/E", metrics.debt_to_equity, c.max_debt_to_equity, "{:.2f}", maximum=True)
+        check("Interest Cov", metrics.interest_coverage, c.min_interest_coverage, "{:.1f}x")
+        check("FCF Yield", metrics.fcf_yield, c.min_fcf_yield, "{:.1%}")
+        check("EV/EBITDA", metrics.ev_to_ebitda, c.max_ev_to_ebitda, "{:.1f}x", maximum=True)
+        mcap_cr = _market_cap_cr(metrics)
+        check("Mcap", mcap_cr, c.min_market_cap_cr, "₹{:.1f} Cr")
+        check("Mcap", mcap_cr, c.max_market_cap_cr, "₹{:.1f} Cr", maximum=True)
+        check("Operating Margin", metrics.operating_margin, c.min_operating_margin, "{:.1%}")
 
-        if c.min_roe is not None:
-            if metrics.roe is None or metrics.roe < c.min_roe:
-                val = f"{metrics.roe * 100:.1f}%" if metrics.roe is not None else "N/A"
-                failures.append(f"ROE {val} < {c.min_roe * 100:.1f}%")
-
-        if c.max_debt_to_equity is not None:
-            if metrics.debt_to_equity is None or metrics.debt_to_equity > c.max_debt_to_equity:
-                val = f"{metrics.debt_to_equity:.2f}" if metrics.debt_to_equity is not None else "N/A"
-                failures.append(f"D/E {val} > {c.max_debt_to_equity:.2f}")
-
-        if c.min_interest_coverage is not None:
-            if metrics.interest_coverage is None or metrics.interest_coverage < c.min_interest_coverage:
-                val = f"{metrics.interest_coverage:.1f}x" if metrics.interest_coverage is not None else "N/A"
-                failures.append(f"Interest Cov {val} < {c.min_interest_coverage:.1f}x")
-
-        if c.min_fcf_yield is not None:
-            if metrics.fcf_yield is None or metrics.fcf_yield < c.min_fcf_yield:
-                val = f"{metrics.fcf_yield * 100:.1f}%" if metrics.fcf_yield is not None else "N/A"
-                failures.append(f"FCF Yield {val} < {c.min_fcf_yield * 100:.1f}%")
-
-        if c.max_ev_to_ebitda is not None:
-            if metrics.ev_to_ebitda is None or metrics.ev_to_ebitda > c.max_ev_to_ebitda:
-                val = f"{metrics.ev_to_ebitda:.1f}x" if metrics.ev_to_ebitda is not None else "N/A"
-                failures.append(f"EV/EBITDA {val} > {c.max_ev_to_ebitda:.1f}x")
-
-        if c.min_market_cap_cr is not None:
-            if mcap_cr < c.min_market_cap_cr:
-                failures.append(f"Mcap ₹{mcap_cr:.1f} Cr < ₹{c.min_market_cap_cr:.1f} Cr")
-
-        if c.max_market_cap_cr is not None:
-            if mcap_cr > c.max_market_cap_cr:
-                failures.append(f"Mcap ₹{mcap_cr:.1f} Cr > ₹{c.max_market_cap_cr:.1f} Cr")
-
-        if c.min_operating_margin is not None:
-            if metrics.operating_margin is None or metrics.operating_margin < c.min_operating_margin:
-                val = f"{metrics.operating_margin * 100:.1f}%" if metrics.operating_margin is not None else "N/A"
-                failures.append(f"Operating Margin {val} < {c.min_operating_margin * 100:.1f}%")
-
-        passed = len(failures) == 0
-        return passed, failures
+        return not failures, failures
 
     def screen(
         self,
@@ -168,19 +167,18 @@ class StockScreener:
                 passed, failures = self.evaluate(metrics)
 
                 notes = failures if not passed else ["Meets all criteria"]
-                mcap_cr = metrics.market_cap / CRORE_DIVISOR
                 records.append({
                     "Symbol": profile.symbol,
                     "Company": profile.company_name,
                     "Sector": profile.sector,
-                    "Price (₹)": profile.current_price,
-                    "Market Cap (₹ Cr)": round(mcap_cr, 2),
-                    "ROCE (%)": round(metrics.roce * 100, 2) if metrics.roce is not None else None,
-                    "ROE (%)": round(metrics.roe * 100, 2) if metrics.roe is not None else None,
-                    "D/E": round(metrics.debt_to_equity, 2) if metrics.debt_to_equity is not None else None,
-                    "Interest Cov (x)": round(metrics.interest_coverage, 2) if metrics.interest_coverage is not None else None,
-                    "FCF Yield (%)": round(metrics.fcf_yield * 100, 2) if metrics.fcf_yield is not None else None,
-                    "EV/EBITDA (x)": round(metrics.ev_to_ebitda, 2) if metrics.ev_to_ebitda is not None else None,
+                    "Price (₹)": positive_quote(profile.current_price),
+                    "Market Cap (₹ Cr)": _display_number(_market_cap_cr(metrics)),
+                    "ROCE (%)": _display_number(metrics.roce, 100),
+                    "ROE (%)": _display_number(metrics.roe, 100),
+                    "D/E": _display_number(metrics.debt_to_equity),
+                    "Interest Cov (x)": _display_number(metrics.interest_coverage),
+                    "FCF Yield (%)": _display_number(metrics.fcf_yield, 100),
+                    "EV/EBITDA (x)": _display_number(metrics.ev_to_ebitda),
                     "Passed": passed,
                     "Notes": "; ".join([*notes, *metrics.warnings]),
                 })
@@ -189,8 +187,8 @@ class StockScreener:
                     "Symbol": sym,
                     "Company": "Unable to evaluate",
                     "Sector": "N/A",
-                    "Price (₹)": 0.0,
-                    "Market Cap (₹ Cr)": 0.0,
+                    "Price (₹)": None,
+                    "Market Cap (₹ Cr)": None,
                     "ROCE (%)": None,
                     "ROE (%)": None,
                     "D/E": None,

@@ -294,7 +294,7 @@ def estimate_wacc(
     # 2. Capital Structure Weights (Market Value of Equity + Total Debt & Leases)
     metrics = calculate_ratios(profile)
     market_equity = metrics.capital_structure.market_cap
-    if market_equity <= 0:
+    if market_equity is None or market_equity <= 0:
         market_equity = max(metrics.capital_structure.total_stockholders_equity, 10_000_000.0)
 
     total_debt_and_leases = metrics.capital_structure.total_debt_and_leases

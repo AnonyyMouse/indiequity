@@ -15,6 +15,7 @@ import math
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 
+import pandas as pd
 import typer
 from rich import print as rprint
 from rich.console import Console
@@ -83,8 +84,7 @@ def main(
 @app.command()
 def quote(symbol: str = typer.Argument(..., help="NSE or BSE stock ticker (e.g. 'TATAMOTORS' or 'ITC')")):
     """Display quick market profile and key figures for an Indian stock."""
-    with console.status(f"[bold cyan]Fetching public financial data for {symbol}...[/bold cyan]"):
-        profile = fetch_company_data(symbol)
+    with _analysis(symbol, False) as profile:
         ratios = calculate_ratios(profile)
 
     content = f"""[bold white]Company:[/bold white] {profile.company_name} ({profile.symbol})
@@ -109,7 +109,11 @@ def _analysis(symbol: str, as_json: bool) -> Iterator[FinancialProfile]:
             profile = fetch_company_data(symbol)
             if profile.income_stmt.empty or profile.balance_sheet.empty:
                 raise ValueError(f"Missing income statement or balance sheet for {symbol}.")
+            profile = profile.aligned()
             yield profile
+        if not as_json:
+            for warning in profile.data_quality_warnings:
+                typer.echo(f"Warning: {warning}", err=True)
     except (ValueError, OSError) as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from exc
@@ -127,6 +131,9 @@ def ratios(
         typer.echo(report_json(profile, "ratios", r))
         return
 
+    for warning in r.warnings:
+        if warning not in profile.data_quality_warnings:
+            typer.echo(f"Warning: {warning}", err=True)
     table = Table(title=f"Fundamental Ratios: {profile.company_name} ({profile.symbol})", show_header=True, header_style="bold magenta")
     table.add_column("Financial Metric", style="cyan")
     table.add_column("Value (Indian Reporting)", style="bold white", justify="right")
@@ -154,11 +161,13 @@ def dupont(
     stages: int = typer.Option(5, "--stages", "-s", help="DuPont stages (3 or 5)"),
 ):
     """Decompose Return on Equity (ROE) into operational efficiency, turnover, and leverage."""
-    with console.status(f"[bold cyan]Decomposing ROE for {symbol}...[/bold cyan]"):
-        profile = fetch_company_data(symbol)
+    with _analysis(symbol, False) as profile:
+        if stages == 3:
+            d3 = decompose_dupont_3stage(profile)
+        else:
+            d5 = decompose_dupont_5stage(profile)
 
     if stages == 3:
-        d3 = decompose_dupont_3stage(profile)
         table = Table(title=f"3-Stage DuPont ROE Decomposition: {profile.symbol}", header_style="bold blue")
         table.add_column("DuPont Stage", style="cyan")
         table.add_column("Formula", style="dim")
@@ -171,7 +180,6 @@ def dupont(
         console.print(table)
         console.print(f"[bold yellow]Diagnosis:[/bold yellow] {d3.interpretation}")
     else:
-        d5 = decompose_dupont_5stage(profile)
         table = Table(title=f"5-Stage DuPont ROE Decomposition: {profile.symbol}", header_style="bold blue")
         table.add_column("DuPont Factor", style="cyan")
         table.add_column("Definition", style="dim")
@@ -357,8 +365,8 @@ def dcf(
 
     console.print(sens_table)
 
-    if res.warnings:
-        for w in res.warnings:
+    for w in res.warnings:
+        if w not in profile.data_quality_warnings:
             console.print(f"[bold yellow]⚠️ Note:[/bold yellow] [dim]{w}[/dim]")
 
 
@@ -400,8 +408,8 @@ def screen(
     for _, row in df.iterrows():
         status = "[green]PASS[/green]" if row["Passed"] else "[red]FAIL[/red]"
         mcap = f"₹{row['Market Cap (₹ Cr)']:,.1f}" if row["Market Cap (₹ Cr)"] else "N/A"
-        roce = f"{row['ROCE (%)']:.1f}%" if row["ROCE (%)"] is not None else "N/A"
-        de = f"{row['D/E']:.2f}" if row["D/E"] is not None else "N/A"
+        roce = f"{row['ROCE (%)']:.1f}%" if pd.notna(row["ROCE (%)"]) else "N/A"
+        de = f"{row['D/E']:.2f}" if pd.notna(row["D/E"]) else "N/A"
         table.add_row(row["Symbol"], mcap, roce, de, status, row["Notes"])
 
     console.print(table)
@@ -417,8 +425,7 @@ def export(
     output: str = typer.Option("research_report.xlsx", "--output", "-o", help="Output .xlsx file path"),
 ):
     """Export complete equity research analysis into a formatted Excel workbook."""
-    with console.status(f"[bold cyan]Generating Excel research report for {symbol}...[/bold cyan]"):
-        profile = fetch_company_data(symbol)
+    with _analysis(symbol, False) as profile:
         r = calculate_ratios(profile)
         d3 = decompose_dupont_3stage(profile)
         d5 = decompose_dupont_5stage(profile)
@@ -435,8 +442,7 @@ def chart(
     output: str = typer.Option("chart.png", "--output", "-o", help="Output PNG path"),
 ):
     """Generate and save publication-grade financial charts."""
-    with console.status(f"[bold cyan]Rendering {chart_type} chart for {symbol}...[/bold cyan]"):
-        profile = fetch_company_data(symbol)
+    with _analysis(symbol, False) as profile:
         if chart_type.lower() == "dupont":
             d5 = decompose_dupont_5stage(profile)
             plot_dupont_5stage(d5, save_path=output)

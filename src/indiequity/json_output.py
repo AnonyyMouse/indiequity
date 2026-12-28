@@ -26,6 +26,7 @@ def _normalize(value: object) -> object:
 
 def report_json(profile: FinancialProfile, mode: str, result: object) -> str:
     """Serialize the calculation only. Exclude cached statements and feed metadata."""
+    profile = profile.aligned()
     report = {
         "schema_version": 1,
         "mode": mode,

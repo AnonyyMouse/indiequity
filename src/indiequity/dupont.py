@@ -60,6 +60,7 @@ def decompose_dupont_3stage(profile: FinancialProfile) -> DuPont3Stage:
     Returns:
         DuPont3Stage dataclass.
     """
+    profile = profile.aligned()
     bs = profile.balance_sheet
     inc = profile.income_stmt
 
@@ -68,6 +69,8 @@ def decompose_dupont_3stage(profile: FinancialProfile) -> DuPont3Stage:
     total_assets = profile.get_latest(bs, ["Total Assets"])
     total_equity = profile.get_latest(bs, ["Stockholders Equity", "Total Stockholder Equity", "Common Stock Equity", "Total Equity"])
 
+    if None in (revenue, net_income, total_assets, total_equity):
+        raise ValueError(f"Missing DuPont inputs for {profile.latest_period_date}.")
     npm = (net_income / revenue) if revenue > 0 else 0.0
     at = (revenue / total_assets) if total_assets > 0 else 0.0
     em = (total_assets / total_equity) if total_equity > 0 else 0.0
@@ -125,21 +128,25 @@ def decompose_dupont_5stage(profile: FinancialProfile) -> DuPont5Stage:
     Returns:
         DuPont5Stage dataclass.
     """
+    profile = profile.aligned()
     bs = profile.balance_sheet
     inc = profile.income_stmt
 
     revenue = profile.get_latest(inc, ["Total Revenue", "Operating Revenue", "Revenue"])
     ebit = profile.get_latest(inc, ["EBIT", "Operating Income", "Operating Profit"])
     ebt = profile.get_latest(inc, ["Pretax Income", "Pre Tax Income", "Income Before Tax"])
-    if ebt == 0.0:
+    if ebt == 0.0 and ebit is not None:
         # Fallback: estimate EBT = EBIT - Interest Expense
-        interest_exp = abs(profile.get_latest(inc, ["Interest Expense", "Finance Costs"]))
-        ebt = ebit - interest_exp
+        interest_exp = profile.get_latest(inc, ["Interest Expense", "Finance Costs"])
+        if interest_exp is not None:
+            ebt = ebit - abs(interest_exp)
 
     net_income = profile.get_latest(inc, ["Net Income Common Stockholders", "Net Income"])
     total_assets = profile.get_latest(bs, ["Total Assets"])
     total_equity = profile.get_latest(bs, ["Stockholders Equity", "Total Stockholder Equity", "Common Stock Equity", "Total Equity"])
 
+    if None in (revenue, ebit, ebt, net_income, total_assets, total_equity):
+        raise ValueError(f"Missing DuPont inputs for {profile.latest_period_date}.")
     tax_burden = (net_income / ebt) if ebt != 0 else 0.0
     interest_burden = (ebt / ebit) if ebit != 0 else 0.0
     op_margin = (ebit / revenue) if revenue > 0 else 0.0

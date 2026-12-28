@@ -2,6 +2,8 @@
 
 Financial analysts, students and Python developers are welcome. Look through [open issues](https://github.com/AnonyyMouse/indiequity/issues) and [pull requests](https://github.com/AnonyyMouse/indiequity/pulls) before starting so you can build on existing work.
 
+See [starter tasks and worked examples](docs/GOOD_FIRST_ISSUES.md) for a focused first contribution.
+
 ## Report a calculation problem
 
 Include the output of `indiequity --version`, your Python version, the command or function, the exchange suffix and the fiscal period. Explain what you expected and show the arithmetic. A short synthetic example is often enough. Leave out account details, portfolios, API keys and data you cannot redistribute.

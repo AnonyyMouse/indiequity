@@ -54,7 +54,7 @@ def export_to_excel(
 
     ws_ratios["A1"] = f"{profile.company_name} ({profile.symbol})"
     ws_ratios["A1"].font = title_font
-    ws_ratios["A2"] = f"Sector: {profile.sector} | Industry: {profile.industry} | Latest Period: {profile.latest_period_date}"
+    ws_ratios["A2"] = f"Sector: {profile.sector} | Industry: {profile.industry} | Fiscal period: {ratios.period_date}"
     ws_ratios["A2"].font = regular_font
 
     cs = ratios.capital_structure
@@ -95,6 +95,12 @@ def export_to_excel(
         r = ws_ratios.max_row
         ws_ratios.cell(row=r, column=1).font = regular_font
         ws_ratios.cell(row=r, column=2).font = bold_font
+
+    for warning in ratios.warnings:
+        ws_ratios.append(["Data quality", warning])
+        cell = ws_ratios.cell(ws_ratios.max_row, 2)
+        cell.alignment = Alignment(wrap_text=True)
+        ws_ratios.row_dimensions[cell.row].height = 55
 
     # --- TAB 2: DuPont Analysis ---
     ws_dupont = wb.create_sheet(title="DuPont Analysis")

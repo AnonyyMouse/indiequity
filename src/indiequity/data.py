@@ -8,11 +8,10 @@ distinguishing consolidated from standalone reporting, categorizing business mod
 and auditing data quality.
 """
 
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime
 from enum import Enum
 from typing import Any, Dict, List, Optional, Tuple, Union
-import numpy as np
 import pandas as pd
 import yfinance as yf
 
@@ -119,6 +118,47 @@ class FinancialProfile:
         """Check if company is a multi-segment conglomerate."""
         return self.business_category == BusinessCategory.CONGLOMERATE
 
+    def aligned(self) -> "FinancialProfile":
+        """Select one reporting date without modifying the caller's raw history.
+
+        Only a balance sheet exactly one year earlier can support a change in
+        working capital. Optional cash flow must match the selected date.
+        """
+        income = _sort_statement_columns(self.income_stmt, "income statement")
+        balance = _sort_statement_columns(self.balance_sheet, "balance sheet")
+        cash = _sort_statement_columns(self.cash_flow, "cash flow")
+        common = income.columns.intersection(balance.columns)
+        if common.empty:
+            raise ValueError(
+                f"No common fiscal date for {self.symbol} between income statement "
+                f"({', '.join(income.columns) or 'missing'}) and balance sheet "
+                f"({', '.join(balance.columns) or 'missing'})."
+            )
+        current = max(common)
+        warnings = list(self.data_quality_warnings)
+        if income.columns[0] != balance.columns[0]:
+            warnings.append(
+                f"Using shared fiscal date {current}. Latest income statement "
+                f"{income.columns[0]}, balance sheet {balance.columns[0]}."
+            )
+        prior = (pd.Timestamp(current) - pd.DateOffset(years=1)).date().isoformat()
+        dates = [current]
+        if prior in balance:
+            dates.append(prior)
+        elif any(day < current for day in balance):
+            warnings.append(f"No balance sheet for {prior}. Skipping year-over-year comparison.")
+        if current not in cash and not cash.empty:
+            warnings.append(f"Ignoring cash flow from other periods. No match for {current}.")
+        return replace(
+            self,
+            income_stmt=income[[current]],
+            balance_sheet=balance[dates],
+            cash_flow=cash[[current]] if current in cash else pd.DataFrame(),
+            latest_period_date=current,
+            available_periods=[current],
+            data_quality_warnings=list(dict.fromkeys(warnings)),
+        )
+
     def get_latest(
         self,
         statement: pd.DataFrame,
@@ -221,27 +261,24 @@ def classify_business(symbol: str, sector: str, industry: str) -> Tuple[Business
     return BusinessCategory.GENERAL_CORPORATE, "FCFF_DCF"
 
 
-def _sort_statement_columns(df: Optional[pd.DataFrame]) -> pd.DataFrame:
-    """
-    Ensure statement columns are chronologically sorted from newest to oldest.
-    Never assume the first column in a raw DataFrame is the latest!
-    """
-    if df is None or df.empty:
+def _sort_statement_columns(statement: Optional[pd.DataFrame], name: str = "statement") -> pd.DataFrame:
+    """Index by local calendar day. Reject ambiguous keys before sorting or caching."""
+    if statement is None or statement.empty:
         return pd.DataFrame()
-
-    def parse_col_date(col_key: Any) -> datetime:
-        if isinstance(col_key, (datetime, pd.Timestamp)):
-            return pd.to_datetime(col_key).to_pydatetime()
+    days = []
+    for label in statement.columns:
         try:
-            return pd.to_datetime(str(col_key)).to_pydatetime()
-        except Exception:
-            return datetime.min
-
-    try:
-        sorted_cols = sorted(df.columns, key=parse_col_date, reverse=True)
-        return df[sorted_cols]
-    except Exception:
-        return df
+            if not isinstance(label, (date, str)) or pd.isna(label):
+                raise ValueError
+            # An ISO date or datetime is unambiguous even with a timezone.
+            day = datetime.fromisoformat(str(label)).date()
+        except ValueError as exc:
+            raise ValueError(f"Invalid fiscal date {label!r} in {name}.") from exc
+        if day.isoformat() in days:
+            raise ValueError(f"Duplicate fiscal date {day} in {name}.")
+        days.append(day.isoformat())
+    frame = statement.set_axis(days, axis=1)
+    return frame.dropna(axis=1, how="all").sort_index(axis=1, ascending=False)
 
 
 def fetch_company_data(
@@ -300,22 +337,15 @@ def fetch_company_data(
         if cash_flow is None:
             cash_flow = pd.DataFrame()
 
-        if use_cache and not income_stmt.empty:
-            active_cache.set(
-                ticker_str,
-                info=info,
-                income_stmt=income_stmt,
-                balance_sheet=balance_sheet,
-                cash_flow=cash_flow,
-            )
+    # Normalize local calendar dates before JSON serialization can shift
+    # timezone-aware timestamps to a different day. Keep all years for callers.
+    income_stmt = _sort_statement_columns(income_stmt, "income statement")
+    balance_sheet = _sort_statement_columns(balance_sheet, "balance sheet")
+    cash_flow = _sort_statement_columns(cash_flow, "cash flow")
+    if cached_data is None and use_cache and not income_stmt.empty:
+        active_cache.set(ticker_str, info, income_stmt, balance_sheet, cash_flow)
 
-    # 3. Chronologically sort columns (Newest -> Oldest)
-    income_stmt = _sort_statement_columns(income_stmt)
-    balance_sheet = _sort_statement_columns(balance_sheet)
-    cash_flow = _sort_statement_columns(cash_flow)
-
-    # Extract dates
-    available_periods = [str(c)[:10] for c in balance_sheet.columns]
+    available_periods = list(income_stmt.columns.intersection(balance_sheet.columns))
     latest_period_date = available_periods[0] if available_periods else None
 
     # Validate market data

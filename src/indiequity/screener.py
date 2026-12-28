@@ -167,6 +167,7 @@ class StockScreener:
                 metrics = calculate_ratios(profile)
                 passed, failures = self.evaluate(metrics)
 
+                notes = failures if not passed else ["Meets all criteria"]
                 mcap_cr = metrics.market_cap / CRORE_DIVISOR
                 records.append({
                     "Symbol": profile.symbol,
@@ -181,12 +182,12 @@ class StockScreener:
                     "FCF Yield (%)": round(metrics.fcf_yield * 100, 2) if metrics.fcf_yield is not None else None,
                     "EV/EBITDA (x)": round(metrics.ev_to_ebitda, 2) if metrics.ev_to_ebitda is not None else None,
                     "Passed": passed,
-                    "Notes": "; ".join(failures) if not passed else "Meets all criteria",
+                    "Notes": "; ".join([*notes, *metrics.warnings]),
                 })
             except Exception as e:
                 records.append({
                     "Symbol": sym,
-                    "Company": "Error fetching data",
+                    "Company": "Unable to evaluate",
                     "Sector": "N/A",
                     "Price (₹)": 0.0,
                     "Market Cap (₹ Cr)": 0.0,

@@ -8,14 +8,22 @@ Research Indian equities from Python or the terminal. Fetch NSE and BSE statemen
 
 ## Install
 
-Use Python 3.10 or later in a virtual environment. To get the JSON commands and ratio fixes in **0.3.0**, install the GitHub release.
+Use Python 3.10 or later in a virtual environment. For fiscal-date checks and the offline notebook, install **0.4.0** from GitHub.
 
 ```bash
-python -m pip install "https://github.com/AnonyyMouse/indiequity/archive/refs/tags/v0.3.0.zip"
+python -m pip install "https://github.com/AnonyyMouse/indiequity/archive/refs/tags/v0.4.0.zip"
 indiequity --version
 ```
 
 For the [latest PyPI build](https://pypi.org/project/indiequity/), run `python -m pip install indiequity`. Check the installed version before using new flags.
+
+## Why a 30% return can turn into 10%
+
+A company reports ₹30 crore of net income in 2025 and ₹10 crore in 2024. The latest balance sheet shows ₹100 crore of equity for 2024. Dividing the two newest figures mixes years. The latest matching year is 2024, so the return on closing equity is **10%**. A 20% minimum excludes this row.
+
+[Run the offline notebook](https://github.com/AnonyyMouse/indiequity/blob/main/notebooks/quickstart_tutorial.ipynb) to inspect the warning, remove the matching year, export the screen to CSV and run a five-year scenario. All inputs are synthetic.
+
+**Upgrading from 0.3.0 or earlier?** Recheck results where statement dates differ. The old calculation could combine different fiscal years without warning. See [issue #8](https://github.com/AnonyyMouse/indiequity/issues/8).
 
 ## Try a calculation offline
 
@@ -81,6 +89,13 @@ Check the exit status before reading a report. Success writes one JSON object to
 | `dcf ICICIBANK` | `residual_income` | `book_value_per_share` |
 
 The DCF sensitivity grid stores WACC row labels in `index`, terminal growth labels in `columns`, and the corresponding values in `data`. Reverse and scenario analyses each use five years.
+
+## Reading the reporting date
+
+- Calculations use the most recent date shared by the income statement and balance sheet. Inspect `metrics.period_date` and `metrics.warnings` for any fallback. `profile.aligned()` returns the selected columns and leaves the original profile intact.
+- With no common date, calculations raise `ValueError`. The screen records a failed row with the reason in `Notes`. A JSON command writes the error to stderr and exits with no report.
+- A missing or stale cash flow leaves supported ratios available. Missing free cash flow and yield appear as `None` in Python and `null` in JSON. Industrial DCF needs matching capital expenditure and depreciation or explicit assumptions for missing inputs.
+- A fiscal date identifies the period covered. A historical backtest also needs publication times, revisions and a consistent reporting scope. This package cannot reconstruct what was public on a given trading day.
 
 ## Know the limits
 

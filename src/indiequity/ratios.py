@@ -49,7 +49,7 @@ class WorkingCapitalMetrics:
     operating_current_liabilities: float
     operating_nwc: float
     prev_operating_nwc: float | None
-    change_in_operating_nwc: float
+    change_in_operating_nwc: float | None
 
 
 @dataclass
@@ -62,14 +62,14 @@ class RatioMetrics:
     # Statement Items
     revenue: float
     ebit: float
-    ebitda: float
-    net_income: float
+    ebitda: float | None
+    net_income: float | None
     tax_expense: float
     effective_tax_rate: float
     nopat: float
-    depreciation_and_amortization: float
-    capex: float
-    free_cash_flow_reported: float
+    depreciation_and_amortization: float | None
+    capex: float | None
+    free_cash_flow_reported: float | None
 
     # Capital Structure & Working Capital
     capital_structure: CapitalStructure
@@ -118,11 +118,13 @@ class RatioMetrics:
         return self.capital_structure.enterprise_value
 
     @property
-    def operating_cash_flow(self) -> float:
+    def operating_cash_flow(self) -> float | None:
+        if self.free_cash_flow_reported is None or self.capex is None:
+            return None
         return self.free_cash_flow_reported + self.capex
 
     @property
-    def free_cash_flow(self) -> float:
+    def free_cash_flow(self) -> float | None:
         return self.free_cash_flow_reported
 
 
@@ -154,6 +156,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     Compute comprehensive fundamental financial ratios, capital structure details,
     and non-cash operating working capital from a FinancialProfile.
     """
+    profile = profile.aligned()
     bs = profile.balance_sheet
     inc = profile.income_stmt
     cf = profile.cash_flow
@@ -164,8 +167,10 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     # 1. Income Statement Line Items (Period 0 = Latest)
     revenue = profile.get_latest(inc, ["Total Revenue", "Operating Revenue", "Revenue"], default=0.0)
     ebit = profile.get_latest(inc, ["EBIT", "Operating Income", "Operating Profit"], default=0.0)
-    ebitda = profile.get_latest(inc, ["EBITDA", "Normalized EBITDA"], default=0.0)
-    net_income = profile.get_latest(inc, ["Net Income Common Stockholders", "Net Income"], default=0.0)
+    ebitda = profile.get_latest(inc, ["EBITDA", "Normalized EBITDA"])
+    net_income = profile.get_latest(inc, ["Net Income Common Stockholders", "Net Income"])
+    if net_income is None:
+        warnings.append(f"Missing net income for {period_date}. ROE and net margin are unavailable.")
     tax_expense = profile.get_latest(inc, ["Tax Provision", "Income Tax Expense", "Tax"], default=0.0)
     ebt = profile.get_latest(inc, ["Pretax Income", "Income Before Tax", "Pre Tax Income"], default=0.0)
     interest_expense = abs(profile.get_latest(inc, ["Interest Expense", "Interest Expense Non Operating", "Finance Costs"], default=0.0))
@@ -179,27 +184,28 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     nopat = ebit * (1.0 - effective_tax_rate)
 
     # 2. Cash Flow Items
-    dna = abs(profile.get_latest(cf, [
+    dna = profile.get_latest(cf, [
         "Depreciation And Amortization",
         "Depreciation & Amortization",
         "Depreciation Amortization Depletion",
-    ], default=0.0))
-
-    if ebitda == 0.0 and ebit != 0.0:
-        ebitda = ebit + dna
+    ])
+    if dna is not None:
+        dna = abs(dna)
+        if ebitda is None:
+            ebitda = ebit + dna
 
     cfo = profile.get_latest(cf, [
         "Operating Cash Flow",
         "Cash Flow From Continuing Operating Activities",
-    ], default=0.0)
-
-    capex = abs(profile.get_latest(cf, [
-        "Capital Expenditure",
-        "Capital Expenditures",
-        "Purchase Of PPE",
-    ], default=0.0))
-
-    fcf_reported = cfo - capex
+    ])
+    capex = profile.get_latest(cf, [
+        "Capital Expenditure", "Capital Expenditures", "Purchase Of PPE",
+    ])
+    if capex is not None:
+        capex = abs(capex)
+    fcf_reported = cfo - capex if cfo is not None and capex is not None else None
+    if fcf_reported is None:
+        warnings.append(f"Incomplete cash flow for {period_date}. Free cash flow is unavailable.")
 
     # 3. Balance Sheet Items & Capital Structure (Period 0)
     total_assets = profile.get_latest(bs, ["Total Assets"])
@@ -276,7 +282,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
 
     # Prior Period NWC (Period 1 if available)
     prev_nwc = None
-    change_in_nwc = 0.0
+    change_in_nwc = None
     if len(bs.columns) > 1:
         prev_ca = profile.get_latest(bs, ["Current Assets", "Total Current Assets"], default=0.0, period_idx=1)
         prev_cash, prev_inv = _liquid_assets(profile, period=1)
@@ -312,7 +318,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
 
     # 5. Ratios
     # ROE
-    roe = (net_income / total_equity) if total_equity > 0 else None
+    roe = net_income / total_equity if net_income is not None and total_equity > 0 else None
 
     # ROCE = EBIT / (Total Assets - Current Liabilities)
     capital_employed = total_assets - current_liabilities if total_assets is not None else 0.0
@@ -330,14 +336,20 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     interest_coverage = (ebit / interest_expense) if interest_expense > 0 else None
 
     # FCF Yield
-    fcf_yield = (fcf_reported / market_cap) if market_cap > 0 else None
+    fcf_yield = (
+        fcf_reported / market_cap
+        if market_cap > 0 and fcf_reported is not None else None
+    )
 
     # EV / EBITDA
-    ev_to_ebitda = (enterprise_value / ebitda) if (ebitda > 0 and enterprise_value > 0) else None
+    ev_to_ebitda = (
+        enterprise_value / ebitda
+        if ebitda is not None and ebitda > 0 and enterprise_value > 0 else None
+    )
 
     # Margins
     operating_margin = (ebit / revenue) if revenue > 0 else None
-    net_profit_margin = (net_income / revenue) if revenue > 0 else None
+    net_profit_margin = net_income / revenue if net_income is not None and revenue > 0 else None
     asset_turnover = revenue / total_assets if total_assets is not None and total_assets > 0 else None
 
     return RatioMetrics(

@@ -2,6 +2,20 @@
 
 All notable changes to `indiequity` will be documented in this file.
 
+## [0.4.0] - 2026-12-28
+
+### Fixed
+
+- [#8](https://github.com/AnonyyMouse/indiequity/issues/8) fixes a screen that could divide newer earnings by older equity. Calculations match the fiscal dates of income and balance sheets, warn on fallback and reject disjoint dates. Review historical outputs from affected versions.
+- Cash flow inputs must match the chosen date. The annual working capital comparison skips gaps. Missing net income leaves ROE unavailable. Actual zero values remain distinct from missing data.
+- The quickstart now runs offline on a synthetic company, including a CSV export and an industrial DCF scenario.
+
+### Migration
+
+- Fetched statement columns use ISO calendar dates. `available_periods` contains the dates shared by both primary statements. Use `profile.aligned()` for the current analysis view.
+- Check for `None` before formatting net income, EBITDA, cash flow items or the working capital change. Catch `ValueError` for invalid, duplicate or disjoint primary dates. Missing DCF inputs need explicit assumptions.
+- JSON keeps the version 1 envelope. Check the exit status first and inspect `data_quality_warnings` and the result's `warnings` when present.
+
 ## [0.3.0] - 2026-12-27
 
 ### Added

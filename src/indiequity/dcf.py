@@ -305,8 +305,10 @@ def estimate_wacc(
             raise InvalidValuationInputError(f"Cost of debt override ({cost_of_debt_override:.2%}) is outside plausible range (0% - 40%).")
         cost_of_debt = cost_of_debt_override
     else:
-        inc = profile.income_stmt
-        interest = abs(profile.get_latest(inc, ["Interest Expense", "Finance Costs"], default=0.0))
+        aligned = profile.aligned()
+        interest = abs(aligned.get_latest(
+            aligned.income_stmt, ["Interest Expense", "Finance Costs"], default=0.0
+        ))
         if total_debt_and_leases > 0 and interest > 0:
             cost_of_debt = interest / total_debt_and_leases
             # Validate derived borrowing cost without clamping
@@ -413,6 +415,14 @@ def calculate_dcf(
         )
 
     # Historical operational ratios (Phase 3: Preserve genuine zero and negative values!)
+    if (
+        (asm.capex_percent_revenue is None and metrics.capex is None)
+        or (asm.dna_percent_revenue is None and metrics.depreciation_and_amortization is None)
+    ):
+        raise InvalidValuationInputError(
+            f"Missing cash flow inputs for {metrics.period_date}. Supply explicit "
+            "capex and depreciation assumptions or a matching cash flow statement."
+        )
     capex_pct = asm.capex_percent_revenue if asm.capex_percent_revenue is not None else (
         metrics.capex / base_rev
     )
@@ -586,7 +596,7 @@ def calculate_dcf(
     return DCFResult(
         symbol=profile.symbol,
         company_name=profile.company_name,
-        valuation_date=profile.latest_period_date,
+        valuation_date=metrics.period_date,
         model_type="5-Year FCFF DCF (Stable Growth Terminal Value)" if n_years == 5 else "10-Year Transition FCFF DCF",
         annual_forecasts=forecasts,
         bridge=bridge,
@@ -691,6 +701,7 @@ def calculate_residual_income_valuation(
             "Residual income model requires lending spread economics. Asset managers require AUM fee realization modeling."
         )
 
+    profile = profile.aligned()
     bs = profile.balance_sheet
     inc = profile.income_stmt
     warnings = list(profile.data_quality_warnings)
@@ -709,9 +720,13 @@ def calculate_residual_income_valuation(
     bvps = total_equity / shares
 
     # Historical normalized Net Income and ROE
-    net_income = profile.get_latest(inc, ["Net Income Common Stockholders", "Net Income"], default=0.0)
-    current_roe = (net_income / total_equity) if total_equity > 0 else 0.14
-    normalized_roe = normalized_roe_override if normalized_roe_override is not None else current_roe
+    net_income = profile.get_latest(inc, ["Net Income Common Stockholders", "Net Income"])
+    if normalized_roe_override is not None:
+        normalized_roe = normalized_roe_override
+    elif net_income is None:
+        raise InvalidValuationInputError(f"Missing net income for {profile.latest_period_date}.")
+    else:
+        normalized_roe = net_income / total_equity
 
     # Cost of Equity
     beta = beta_override if beta_override is not None else (profile.beta if (profile.beta is not None and profile.beta > 0) else 1.05)

@@ -2,10 +2,22 @@
 
 All notable changes to `indiequity` will be documented in this file.
 
-## Unreleased
+## [0.5.0] - 2026-12-29
+
+### Added
+
+- Screen a comma-separated list with `screen --symbols "TCS,INFY,ITC.BO"` or read a local CSV with `screen --watchlist watchlist.csv`. Duplicate listings share one lookup. NSE and BSE listings remain distinct.
+- Run `indiequity screen --demo --export demo.xlsx` offline. CSV and Excel exports retain every result, its fiscal period and the reasons for exclusion. Excel includes filters and a guide to the selected thresholds.
+- Python callers can use `read_watchlist`, `parse_symbols`, `StockScreener.screen_profiles` and `export_screener_to_csv`.
+
+### Changed
+
+- Use column names when reading results. The first columns are now `Symbol`, `Status`, `Period` and `Notes`. The existing `Passed` flag is true only for `PASS`. Known violations take precedence over missing inputs. Check `Notes` for both. Lookup and calculation errors have status `ERROR`.
+- Invalid screen inputs now stop before fetching data. If every lookup fails, the CLI writes any requested report and exits with code 1.
 
 ### Fixed
 
+- Debt ratios and derived enterprise value need reported total debt or both short- and long-term debt. An explicit zero remains valid. Missing EBIT or current liabilities can leave ratios such as ROCE unavailable. The legacy numeric valuation inputs still use estimates where indicated by warnings.
 - A company with no usable market cap could pass a small-cap screen. Active filters now reject missing or non-finite inputs, explain the failure in `Notes` and still accept a genuine zero ratio at an inclusive threshold. Missing quotes appear as blank cells in screen exports and `N/A` in the CLI.
 - When the feed omits enterprise value, the calculation needs a market cap or a valid price and share count. Net debt alone used to produce a misleading EV/EBITDA. Check for `None` in the market cap and enterprise value fields of calculated ratios, or `null` in JSON. A reported enterprise value is still usable on its own.
 

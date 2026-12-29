@@ -56,7 +56,12 @@ from indiequity.dupont import (
     decompose_dupont_3stage,
     decompose_dupont_5stage,
 )
-from indiequity.export import export_screener_to_excel, export_to_csv, export_to_excel
+from indiequity.export import (
+    export_screener_to_csv,
+    export_screener_to_excel,
+    export_to_csv,
+    export_to_excel,
+)
 from indiequity.ratios import (
     CapitalStructure,
     RatioMetrics,
@@ -72,8 +77,9 @@ from indiequity.screener import (
     ScreenerCriteria,
     StockScreener,
 )
+from indiequity.watchlist import parse_symbols, read_watchlist
 
-__version__ = "0.4.1"
+__version__ = "0.5.0"
 __author__ = "AnonyyMouse"
 
 __all__ = [
@@ -86,6 +92,8 @@ __all__ = [
     "format_crores",
     "format_percentage",
     "resolve_ticker",
+    "parse_symbols",
+    "read_watchlist",
     "FinancialCache",
     "BusinessCategory",
     "classify_business",
@@ -124,6 +132,7 @@ __all__ = [
     "plot_dupont_5stage",
     "plot_dcf_waterfall",
     "export_to_excel",
+    "export_screener_to_csv",
     "export_screener_to_excel",
     "export_to_csv",
 ]

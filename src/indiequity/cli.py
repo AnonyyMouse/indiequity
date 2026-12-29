@@ -14,6 +14,8 @@ Commands:
 import math
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
+from pathlib import Path
+from typing import Annotated
 
 import pandas as pd
 import typer
@@ -22,6 +24,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
+from rich.text import Text
 
 from indiequity.charts import plot_dcf_waterfall, plot_dupont_5stage
 from indiequity.config import (
@@ -40,17 +43,21 @@ from indiequity.dcf import (
     run_scenario_analysis,
 )
 from indiequity.dupont import decompose_dupont_3stage, decompose_dupont_5stage
-from indiequity.export import export_screener_to_excel, export_to_excel
+from indiequity.export import (
+    export_screener_to_csv,
+    export_screener_to_excel,
+    export_to_excel,
+)
 from indiequity.json_output import report_json
 from indiequity.ratios import calculate_ratios
 from indiequity.screener import (
     NIFTY_50_TICKERS,
     NIFTY_SMALLCAP_PRESET,
-    PRESET_DEEP_VALUE,
-    PRESET_HIGH_COMPOUNDER,
-    PRESET_QUALITY_SMALLCAP,
+    SCREEN_PRESETS,
     StockScreener,
+    preset_summary,
 )
+from indiequity.watchlist import parse_symbols, read_watchlist
 
 app = typer.Typer(
     name="indiequity",
@@ -373,57 +380,156 @@ def dcf(
 
 @app.command()
 def screen(
-    universe: str = typer.Option("smallcap", "--universe", "-u", help="'smallcap' or 'nifty50'"),
-    preset: str = typer.Option("quality-smallcap", "--preset", "-p", help="'quality-smallcap', 'deep-value', or 'high-compounder'"),
-    export: str | None = typer.Option(None, "--export", "-e", help="Optional path to save Excel results (e.g. screener.xlsx)"),
+    universe: str | None = typer.Option(
+        None, "--universe", "-u", help="Example lists: smallcap (default) or nifty50."
+    ),
+    preset: str = typer.Option(
+        "quality-smallcap",
+        "--preset",
+        "-p",
+        help="quality-smallcap, deep-value or high-compounder.",
+    ),
+    symbols: str | None = typer.Option(
+        None, "--symbols", "-s", help="Comma-separated symbols such as TCS,INFY,ITC.BO."
+    ),
+    watchlist: Annotated[
+        Path | None,
+        typer.Option(
+            "--watchlist", "-w", help="UTF-8 CSV with Symbol and optional Exchange."
+        ),
+    ] = None,
+    demo: bool = typer.Option(
+        False,
+        "--demo",
+        help="Try three synthetic companies without a network connection.",
+    ),
+    export: Annotated[
+        Path | None,
+        typer.Option("--export", "-e", help="Save every result to .xlsx or .csv."),
+    ] = None,
 ):
-    """Run fundamental stock screener across an Indian stock universe."""
-    tickers = NIFTY_50_TICKERS if universe.lower() == "nifty50" else NIFTY_SMALLCAP_PRESET
+    """Screen your watchlist and see why each company passed or was excluded."""
+    lists = {"smallcap": NIFTY_SMALLCAP_PRESET, "nifty50": NIFTY_50_TICKERS}
+    preset = preset.strip().lower()
+    if preset not in SCREEN_PRESETS:
+        raise typer.BadParameter(
+            "Choose " + ", ".join(SCREEN_PRESETS), param_hint="--preset"
+        )
+    if sum(x is not None for x in (universe, symbols, watchlist)) + demo > 1:
+        raise typer.BadParameter(
+            "Choose only one of --symbols, --watchlist, --demo or --universe."
+        )
+    if export and export.suffix.lower() not in {".xlsx", ".csv"}:
+        raise typer.BadParameter("Use an .xlsx or .csv file.", param_hint="--export")
+    try:
+        if watchlist is not None:
+            if export and export.exists() and watchlist.samefile(export):
+                raise ValueError(
+                    "Choose an export path different from the input watchlist."
+                )
+            tickers = read_watchlist(watchlist)
+        elif symbols is not None:
+            tickers = parse_symbols(symbols)
+        else:
+            key = "smallcap" if universe is None else universe.strip().lower()
+            if key not in lists:
+                raise ValueError("Choose smallcap or nifty50 for --universe.")
+            tickers = lists[key]
+    except (ValueError, OSError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
-    if preset.lower() == "deep-value":
-        criteria = PRESET_DEEP_VALUE
-    elif preset.lower() == "high-compounder":
-        criteria = PRESET_HIGH_COMPOUNDER
+    screener = StockScreener(criteria=SCREEN_PRESETS[preset])
+    if demo:
+        from indiequity.demo import demo_profiles
+
+        console.print(
+            "Offline demo · synthetic companies · amounts in INR", style="cyan"
+        )
+        df = screener.screen_profiles(demo_profiles())
     else:
-        criteria = PRESET_QUALITY_SMALLCAP
+        with Progress(
+            SpinnerColumn(),
+            TextColumn("{task.description}"),
+            console=console,
+            transient=True,
+        ) as progress:
+            task = progress.add_task("Loading statements", total=len(tickers))
 
-    console.print(f"[bold cyan]🔍 Screening {len(tickers)} Indian stocks using '{preset}' criteria...[/bold cyan]")
-    screener = StockScreener(criteria=criteria)
+            def on_progress(cur: int, total: int, sym: str) -> None:
+                progress.update(
+                    task, description=f"{sym} ({cur}/{total})", completed=cur - 1
+                )
 
-    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), console=console) as progress:
-        task = progress.add_task("Screening stocks...", total=len(tickers))
+            df = screener.screen(tickers, progress_callback=on_progress)
 
-        def on_progress(cur, total, sym):
-            progress.update(task, description=f"Analyzing {sym} ({cur}/{total})...", advance=1)
-
-        df = screener.screen(tickers, progress_callback=on_progress)
-
-    table = Table(title=f"Screener Results ({preset.upper()})", header_style="bold green")
-    table.add_column("Symbol", style="cyan")
-    table.add_column("Mcap (₹ Cr)", justify="right")
-    table.add_column("ROCE (%)", justify="right")
-    table.add_column("D/E", justify="right")
-    table.add_column("Status", justify="center")
-    table.add_column("Notes", style="dim")
-
-    for _, row in df.iterrows():
-        status = "[green]PASS[/green]" if row["Passed"] else "[red]FAIL[/red]"
-        mcap = f"₹{row['Market Cap (₹ Cr)']:,.1f}" if pd.notna(row["Market Cap (₹ Cr)"]) else "N/A"
-        roce = f"{row['ROCE (%)']:.1f}%" if pd.notna(row["ROCE (%)"]) else "N/A"
-        de = f"{row['D/E']:.2f}" if pd.notna(row["D/E"]) else "N/A"
-        table.add_row(row["Symbol"], mcap, roce, de, status, row["Notes"])
-
-    console.print(table)
-
+    _show_screen(df, preset)
     if export:
-        export_screener_to_excel(df, export)
-        console.print(f"[bold green]✅ Results saved to {export}[/bold green]")
+        try:
+            if export.suffix.lower() == ".csv":
+                export_screener_to_csv(df, str(export))
+            else:
+                export_screener_to_excel(df, str(export), preset=preset, demo=demo)
+        except (ValueError, OSError) as exc:
+            typer.echo(f"Could not write {export}: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        console.print(f"Saved {export}", markup=False)
+    if df.empty or df["Status"].eq("ERROR").all():
+        typer.echo("No company could be evaluated. See the errors above.", err=True)
+        raise typer.Exit(1)
+
+
+def _show_screen(df: pd.DataFrame, preset: str) -> None:
+    """Keep decisions, reasons and reporting dates visible in a narrow terminal."""
+    styles = {"PASS": "green", "FAIL": "red", "MISSING": "yellow", "ERROR": "magenta"}
+    compact = console.width < 112
+    console.print(preset_summary(preset), style="dim")
+    table = Table(
+        title=f"indiequity · {preset}", header_style="bold cyan", show_lines=not compact
+    )
+    table.add_column("Symbol", style="bold", max_width=18, overflow="fold")
+    table.add_column("Status", no_wrap=True)
+    table.add_column("Period", no_wrap=True)
+    table.add_column("Mcap (₹ Cr)", justify="right", no_wrap=True)
+    table.add_column("D/E", justify="right", no_wrap=True)
+    table.add_column("ROCE", justify="right", no_wrap=True)
+    if not compact:
+        table.add_column("Notes", ratio=1)
+    details = []
+    for _, row in df.iterrows():
+        status = row["Status"]
+        de = f"{row['D/E']:.2f}" if pd.notna(row["D/E"]) else "N/A"
+        roce = f"{row['ROCE (%)']:.1f}%" if pd.notna(row["ROCE (%)"]) else "N/A"
+        period = row["Period"] if pd.notna(row["Period"]) else "N/A"
+        value = row["Market Cap (₹ Cr)"]
+        cap = f"{value:,.1f}" if pd.notna(value) else "N/A"
+        cells = [
+            Text(str(row["Symbol"])),
+            Text(status, style=styles[status]),
+            period,
+            cap,
+            de,
+            roce,
+        ]
+        if not compact:
+            cells.append(Text(str(row["Notes"])))
+        elif row["Notes"] != "Meets all criteria":
+            details.append(
+                Text.assemble((str(row["Symbol"]), "bold"), "  ", str(row["Notes"]))
+            )
+        table.add_row(*cells)
+    console.print(table)
+    for note in details:
+        console.print(note)
+    counts = df["Status"].value_counts()
+    console.print("  ·  ".join(f"{label} {counts.get(label, 0)}" for label in styles))
 
 
 @app.command()
 def export(
     symbol: str = typer.Argument(..., help="Stock ticker symbol"),
-    output: str = typer.Option("research_report.xlsx", "--output", "-o", help="Output .xlsx file path"),
+    output: str = typer.Option(
+        "research_report.xlsx", "--output", "-o", help="Output .xlsx file path"
+    ),
 ):
     """Export complete equity research analysis into a formatted Excel workbook."""
     with _analysis(symbol, False) as profile:

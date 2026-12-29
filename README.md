@@ -4,18 +4,51 @@
 [![PyPI version](https://img.shields.io/pypi/v/indiequity.svg)](https://pypi.org/project/indiequity/)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Research Indian equities from Python or the terminal. Fetch NSE and BSE statements, inspect the inputs behind a ratio, and compare cash flow scenarios in rupees. Use the same calculations in a notebook, a shell pipeline or an Excel report.
+Screen an NSE or BSE watchlist from Python or the terminal. See which companies meet your filters, which miss a threshold and which need better data. Export the full list to Excel or CSV, inspect the inputs behind a ratio or compare cash flow scenarios in rupees.
+
+**[Download the example workbook](https://raw.githubusercontent.com/AnonyyMouse/indiequity/main/docs/watchlist-demo.xlsx)** · [Sample watchlist CSV](https://raw.githubusercontent.com/AnonyyMouse/indiequity/main/docs/watchlist.csv) · [Offline notebook](https://github.com/AnonyyMouse/indiequity/blob/main/notebooks/quickstart_tutorial.ipynb)
+
+The workbook compares three synthetic companies. Each has ₹400 crore of equity and meets the same profitability, interest coverage and size filters. Only debt changes.
+
+| Company | Debt | Debt / equity | Result with a 0.50 maximum |
+| --- | ---: | ---: | --- |
+| DEMO1 | ₹100 crore | 0.25 | **PASS** |
+| DEMO2 | ₹300 crore | 0.75 | **FAIL** |
+| DEMO3 | Unreported | Unknown | **MISSING** |
 
 ## Install
 
 Use Python 3.10 or later in a virtual environment. Install or upgrade from [PyPI](https://pypi.org/project/indiequity/).
 
 ```bash
-python -m pip install --upgrade "indiequity>=0.4.1"
+python -m pip install --upgrade "indiequity>=0.5.0"
 indiequity --version
+indiequity screen --demo --export demo.xlsx
 ```
 
-For a repeatable setup, pin the version with `python -m pip install indiequity==0.4.1`. The [GitHub release](https://github.com/AnonyyMouse/indiequity/releases/tag/v0.4.1) also includes source code and installation instructions.
+The demo runs offline. Open **Screener Results** and filter by **Status**. The **Screen guide** tab explains the thresholds and units. A **FAIL** row can also have missing values. An **ERROR** row means the lookup or calculation failed. Check **Notes** for details.
+
+## Run your own watchlist
+
+```bash
+indiequity screen --symbols "TCS,INFY,ITC.BO" --preset high-compounder --export shortlist.csv
+indiequity screen --watchlist watchlist.csv --export review.xlsx
+```
+
+Save a UTF-8 CSV like this or download the [sample](https://raw.githubusercontent.com/AnonyyMouse/indiequity/main/docs/watchlist.csv).
+
+```csv
+Symbol,Exchange
+TCS,NSE
+INFY,NSE
+ITC,BSE
+```
+
+- Use one of `Symbol`, `Ticker`, `Trading Symbol` or `Instrument`. The optional `Exchange` column accepts NSE or BSE. Bare symbols default to NSE. `TCS`, `NSE:TCS` and `TCS.NS` share one lookup. `TCS.BO` is a separate listing. Use a symbol supported by the market feed.
+- The file is read locally. Live lookups send ticker symbols to Yahoo Finance through yfinance. The tool ignores extra columns such as quantity and cost. Use a separate file for your export.
+- Choose `quality-smallcap` (default), `deep-value` or `high-compounder`. A filter uses the unrounded value. The output retains every distinct listing in input order. A run returns 2 for invalid arguments and 1 if all lookups fail or the export cannot be written. For partial results, inspect the **ERROR** rows.
+
+**Does your CSV use a different header?** [Share the header and one invented row](https://github.com/AnonyyMouse/indiequity/issues/new?template=watchlist.md). Please keep real holdings, broker files and account details private.
 
 ## Why a 30% return can turn into 10%
 
@@ -93,9 +126,10 @@ The DCF sensitivity grid stores WACC row labels in `index`, terminal growth labe
 ## Reading the reporting date
 
 - Calculations use the most recent date shared by the income statement and balance sheet. Inspect `metrics.period_date` and `metrics.warnings` for any fallback. `profile.aligned()` returns the selected columns and leaves the original profile intact.
-- With no common date, calculations raise `ValueError`. The screen records a failed row with the reason in `Notes`. A JSON command writes the error to stderr and exits with no report.
+- With no common date, calculations raise `ValueError`. The screen marks the row `ERROR` with the reason in `Notes`. A JSON command writes the error to stderr and exits with no report.
 - A missing or stale cash flow leaves supported ratios available. Missing free cash flow and yield appear as `None` in Python and `null` in JSON. Industrial DCF needs matching capital expenditure and depreciation or explicit assumptions for missing inputs.
 - A fiscal date identifies the period covered. A historical backtest also needs publication times, revisions and a consistent reporting scope. This package cannot reconstruct what was public on a given trading day.
+- [Run the filing-time example](https://github.com/AnonyyMouse/indiequity/blob/main/docs/filing_windows.py) with `python docs/filing_windows.py` from a checkout. It illustrates a Monday holiday, a special Sunday session and a simulated delay between BSE and NSE. The dates come from two NSE circulars linked in the file. The example contains no issuer records.
 
 ## Know the limits
 

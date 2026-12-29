@@ -194,6 +194,7 @@ def test_cli_market_cap_missing_in_a_mixed_screen(monkeypatch, mock_indian_small
     monkeypatch.setattr(screener, "fetch_company_data", lambda symbol, **kwargs: companies[symbol])
     result = CliRunner().invoke(cli.app, ["screen"])
     assert result.exit_code == 0, result.output
-    assert "PASS" in result.stdout and "FAIL" in result.stdout
+    assert "PASS 1" in result.stdout and "MISSING 1" in result.stdout
+    assert "FAIL 0" in result.stdout and "Mcap unavailable" in result.stdout
     assert "₹nan" not in result.stdout.lower()
     assert "N/A" in result.stdout

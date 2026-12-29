@@ -168,7 +168,11 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
 
     # 1. Income Statement Line Items (Period 0 = Latest)
     revenue = profile.get_latest(inc, ["Total Revenue", "Operating Revenue", "Revenue"], default=0.0)
-    ebit = profile.get_latest(inc, ["EBIT", "Operating Income", "Operating Profit"], default=0.0)
+    reported_ebit = profile.get_latest(inc, ["EBIT", "Operating Income", "Operating Profit"])
+    ebit_known = reported_ebit is not None and isfinite(reported_ebit)
+    ebit = reported_ebit if ebit_known else 0.0
+    if not ebit_known:
+        warnings.append("Operating profit unavailable. Check the statement before using EBIT estimates.")
     ebitda = profile.get_latest(inc, ["EBITDA", "Normalized EBITDA"])
     net_income = profile.get_latest(inc, ["Net Income Common Stockholders", "Net Income"])
     if net_income is None:
@@ -193,7 +197,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     ])
     if dna is not None:
         dna = abs(dna)
-        if ebitda is None:
+        if ebitda is None and ebit_known:
             ebitda = ebit + dna
 
     cfo = profile.get_latest(cf, [
@@ -212,7 +216,11 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     # 3. Balance Sheet Items & Capital Structure (Period 0)
     total_assets = profile.get_latest(bs, ["Total Assets"])
     current_assets = profile.get_latest(bs, ["Current Assets", "Total Current Assets"], default=0.0)
-    current_liabilities = profile.get_latest(bs, ["Current Liabilities", "Total Current Liabilities"], default=0.0)
+    reported_liabilities = profile.get_latest(bs, ["Current Liabilities", "Total Current Liabilities"])
+    liabilities_known = reported_liabilities is not None and isfinite(reported_liabilities)
+    current_liabilities = reported_liabilities if liabilities_known else 0.0
+    if not liabilities_known:
+        warnings.append("Missing current liabilities. ROCE is unavailable. Verify working capital estimates.")
     total_equity = profile.get_latest(bs, [
         "Stockholders Equity",
         "Total Stockholder Equity",
@@ -221,22 +229,31 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     ], default=0.0)
 
     # Interest-Bearing Debt breakdown
-    st_debt = profile.get_latest(bs, [
+    reported_short = profile.get_latest(bs, [
         "Current Debt",
         "Current Debt And Capital Lease Obligation",
         "Short Term Debt",
-        "Commercial Paper",
-    ], default=0.0)
-
-    lt_debt = profile.get_latest(bs, [
+    ])
+    reported_long = profile.get_latest(bs, [
         "Long Term Debt",
         "Long Term Debt Non Current",
         "Long Term Debt And Capital Lease Obligation",
-    ], default=0.0)
+    ])
+    reported_debt = profile.get_latest(bs, ["Total Debt"])
 
-    total_debt = profile.get_latest(bs, ["Total Debt"], default=0.0)
-    if total_debt == 0.0:
-        total_debt = st_debt + lt_debt
+    def usable_debt(amount: float | None) -> bool:
+        return amount is not None and isfinite(amount) and amount >= 0
+
+    if reported_debt is None and usable_debt(reported_short) and usable_debt(reported_long):
+        reported_debt = reported_short + reported_long
+    debt_known = usable_debt(reported_debt)
+    # Keep the legacy numeric debt breakdown for the valuation bridge. A partial
+    # sum cannot establish D/E or a market-based enterprise value for screening.
+    st_debt = reported_short if usable_debt(reported_short) else 0.0
+    lt_debt = reported_long if usable_debt(reported_long) else 0.0
+    total_debt = reported_debt if debt_known else st_debt + lt_debt
+    if not debt_known:
+        warnings.append("Incomplete debt data. Verify borrowings before using debt estimates.")
 
     # Lease liabilities
     current_leases = profile.get_latest(bs, ["Current Capital Lease Obligation", "Current Lease Liabilities"], default=0.0)
@@ -270,7 +287,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     if not enterprise_value or not isfinite(enterprise_value):
         enterprise_value = (
             market_cap + net_debt + minority_interest + preferred_stock
-            if market_cap is not None else None
+            if market_cap is not None and debt_known else None
         )
 
     cap_struct = CapitalStructure(
@@ -339,18 +356,19 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
 
     # ROCE = EBIT / (Total Assets - Current Liabilities)
     capital_employed = total_assets - current_liabilities if total_assets is not None else 0.0
-    roce = (ebit / capital_employed) if capital_employed > 0 else None
+    roce = (ebit / capital_employed) if ebit_known and liabilities_known and capital_employed > 0 else None
 
     # Invested Capital = Total Equity + Debt + Leases - Cash
     invested_capital = total_equity + total_debt + total_leases - total_cash_liquid
-    roic = (nopat / invested_capital) if invested_capital > 0 else None
+    roic = (nopat / invested_capital) if ebit_known and debt_known and invested_capital > 0 else None
 
     # Debt ratios
-    debt_to_equity = (total_debt / total_equity) if total_equity > 0 else None
-    total_debt_to_equity = ((total_debt + total_leases) / total_equity) if total_equity > 0 else None
+    can_compare_debt = debt_known and total_equity > 0
+    debt_to_equity = total_debt / total_equity if can_compare_debt else None
+    total_debt_to_equity = (total_debt + total_leases) / total_equity if can_compare_debt else None
 
     # Interest coverage
-    interest_coverage = (ebit / interest_expense) if interest_expense > 0 else None
+    interest_coverage = (ebit / interest_expense) if ebit_known and interest_expense > 0 else None
 
     # FCF Yield
     fcf_yield = (
@@ -366,7 +384,7 @@ def calculate_ratios(profile: FinancialProfile) -> RatioMetrics:
     )
 
     # Margins
-    operating_margin = (ebit / revenue) if revenue > 0 else None
+    operating_margin = (ebit / revenue) if ebit_known and revenue > 0 else None
     net_profit_margin = net_income / revenue if net_income is not None and revenue > 0 else None
     asset_turnover = revenue / total_assets if total_assets is not None and total_assets > 0 else None
 

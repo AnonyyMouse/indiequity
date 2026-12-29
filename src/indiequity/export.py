@@ -7,16 +7,22 @@ detailed forecast schedules, DuPont breakdowns, DCF models, and sensitivity matr
 """
 
 from pathlib import Path
-from typing import Optional
-import openpyxl
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-import pandas as pd
 
-from indiequity.config import CRORE_DIVISOR, format_crores, format_percentage, format_share_price
+import openpyxl
+import pandas as pd
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+from indiequity.config import (
+    CRORE_DIVISOR,
+    format_crores,
+    format_percentage,
+    format_share_price,
+)
 from indiequity.data import FinancialProfile
 from indiequity.dcf import DCFResult
 from indiequity.dupont import DuPont3Stage, DuPont5Stage
 from indiequity.ratios import RatioMetrics
+from indiequity.screener import SCREEN_PRESETS, preset_summary
 
 
 def export_to_excel(
@@ -24,7 +30,7 @@ def export_to_excel(
     ratios: RatioMetrics,
     dupont3: DuPont3Stage,
     dupont5: DuPont5Stage,
-    dcf: Optional[DCFResult],
+    dcf: DCFResult | None,
     output_path: str,
 ) -> str:
     """
@@ -42,7 +48,6 @@ def export_to_excel(
 
     # Styling constants
     header_fill = PatternFill(start_color="1F4E78", end_color="1F4E78", fill_type="solid")
-    subhead_fill = PatternFill(start_color="2B5C8F", end_color="2B5C8F", fill_type="solid")
     header_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
     title_font = Font(name="Calibri", size=14, bold=True, color="1F4E78")
     bold_font = Font(name="Calibri", size=11, bold=True)
@@ -237,12 +242,191 @@ def export_to_excel(
     return str(Path(output_path).resolve())
 
 
-def export_screener_to_excel(screener_df: pd.DataFrame, output_path: str) -> str:
-    """Export screener results table into a formatted Excel file."""
-    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
+_STATUS_COLORS = {
+    "PASS": ("D7F3E8", "08664D"),
+    "FAIL": ("FFE4DD", "A33121"),
+    "MISSING": ("FFF1C5", "815000"),
+    "ERROR": ("F0E6FB", "61358A"),
+}
+
+
+def _sheet_text(value: object) -> object:
+    """Prevent supplier text from being interpreted as a spreadsheet expression."""
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def export_screener_to_csv(screener_df: pd.DataFrame, output_path: str) -> str:
+    """Write a UTF-8 CSV for Excel, preserving numeric fields and empty cells."""
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = screener_df.copy()
+    for key in data.select_dtypes(include=["object", "string"]):
+        data[key] = data[key].map(_sheet_text)
+    data.to_csv(path, index=False, encoding="utf-8-sig")
+    return str(path.resolve())
+
+
+def _screen_guide(
+    book: openpyxl.Workbook, frame: pd.DataFrame, preset: str | None, demo: bool
+) -> None:
+    """Explain the selected rules, data limitations and the four status labels."""
+    sheet = book.create_sheet("Screen guide")
+    sheet.sheet_view.showGridLines = False
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 1
+    sheet.column_dimensions["A"].width = 21
+    sheet.column_dimensions["B"].width = 76
+    sheet.sheet_properties.tabColor = "13816B"
+    sheet.merge_cells("A1:B1")
+    title = sheet["A1"]
+    title.value = "indiequity   /   Reading your watchlist"
+    title.font = Font(name="Calibri", size=18, bold=True, color="FFFFFF")
+    title.fill = PatternFill("solid", fgColor="123148")
+    title.alignment = Alignment(vertical="center", indent=1)
+    sheet.row_dimensions[1].height = 44
+
+    def line(label: str, text: str, height: int = 40) -> None:
+        number = sheet.max_row + 1
+        fill, ink = _STATUS_COLORS.get(label, ("E5EFF6", "194562"))
+        for col, value in enumerate((label, text), 1):
+            cell = sheet.cell(number, col, value)
+            cell.data_type = "s"
+            cell.fill = PatternFill("solid", fgColor=fill if col == 1 else "F5F8FA")
+            cell.font = Font(
+                name="Calibri",
+                size=11,
+                bold=col == 1,
+                color=ink if col == 1 else "203A4D",
+            )
+            cell.alignment = Alignment(
+                horizontal="left", wrap_text=True, vertical="center", indent=1
+            )
+            cell.border = Border(bottom=Side(style="thin", color="FFFFFF"))
+        sheet.row_dimensions[number].height = height
+
+    if demo:
+        line(
+            "Offline demo",
+            "Three synthetic companies have ₹400 crore of equity each. "
+            "Debt is ₹100 crore, ₹300 crore and unreported. Compare D/E in the first tab.",
+            52,
+        )
+    line("Screen", preset or "Custom criteria")
+    if preset in SCREEN_PRESETS:
+        line("Thresholds", preset_summary(preset), 52)
+    if "Status" in frame:
+        counts = frame["Status"].value_counts()
+        line(
+            "At export",
+            "   ·   ".join(f"{key}  {counts.get(key, 0)}" for key in _STATUS_COLORS),
+        )
+    line("PASS", "All required inputs were available and met the selected thresholds.")
+    line(
+        "FAIL",
+        "At least one reported value missed its threshold. See Notes for every reason.",
+    )
+    line(
+        "MISSING",
+        "No known value failed, but a required figure is missing. Check the statement.",
+    )
+    line(
+        "ERROR",
+        "The data could not be fetched or evaluated. Check the symbol and retry.",
+    )
+    line(
+        "Period",
+        "Income and balance sheets share this date. Prices can be newer. "
+        "The filing may have become public much later.",
+        52,
+    )
+    line(
+        "Units",
+        "Price is in rupees. Market cap is in ₹ crore. Percentage columns use 15 for 15%. "
+        "Blank numeric cells indicate unavailable figures.",
+        52,
+    )
+    line(
+        "How to use",
+        "Filter Status on the first tab. Check Notes even on passing rows. "
+        "The screen compares values before rounding. PASS is not a trade recommendation.",
+        56,
+    )
+
+
+def export_screener_to_excel(
+    screener_df: pd.DataFrame,
+    output_path: str,
+    *,
+    preset: str | None = None,
+    demo: bool = False,
+) -> str:
+    """Keep a flat, filterable first sheet for Excel and pandas readers."""
+    from openpyxl.utils import get_column_letter
+
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with pd.ExcelWriter(path, engine="openpyxl") as writer:
         screener_df.to_excel(writer, sheet_name="Screener Results", index=False)
-    return str(Path(output_path).resolve())
+        sheet = writer.sheets["Screener Results"]
+        sheet.freeze_panes = "B2"
+        sheet.auto_filter.ref = sheet.dimensions
+        sheet.sheet_view.showGridLines = False
+        sheet.sheet_properties.tabColor = "123148"
+        sheet.sheet_properties.pageSetUpPr.fitToPage = True
+        sheet.page_setup.orientation = "landscape"
+        sheet.page_setup.paperSize = sheet.PAPERSIZE_A3
+        sheet.page_setup.fitToWidth = 1
+        sheet.page_setup.fitToHeight = 0
+        sheet.print_title_rows = "1:1"
+        sheet.row_dimensions[1].height = 34
+        widths = {
+            "Symbol": 19,
+            "Status": 15,
+            "Period": 16,
+            "Notes": 56,
+            "Company": 32,
+            "Sector": 23,
+            "Passed": 12,
+        }
+        for col, heading in enumerate(sheet[1], start=1):
+            sheet.column_dimensions[get_column_letter(col)].width = widths.get(
+                heading.value, 17
+            )
+            heading.font = Font(name="Calibri", bold=True, color="FFFFFF")
+            heading.fill = PatternFill("solid", fgColor="123148")
+            heading.alignment = Alignment(
+                horizontal="left", vertical="center", wrap_text=True, indent=1
+            )
+        for number, row in enumerate(sheet.iter_rows(min_row=2), start=2):
+            height = 34
+            for key, cell in zip(screener_df.columns, row):
+                if cell.data_type in {"f", "e"}:
+                    cell.data_type = "s"
+                fill, ink = ("F0F6FA" if number % 2 else "FFFFFF"), "203A4D"
+                if key == "Status":
+                    fill, ink = _STATUS_COLORS.get(cell.value, (fill, ink))
+                if key == "Notes" and cell.value:
+                    height = max(
+                        height, min(384, 18 * (len(str(cell.value)) // 44 + 1) + 8)
+                    )
+                if cell.data_type == "n" and cell.value is not None:
+                    cell.number_format = "#,##0.00"
+                cell.font = Font(
+                    name="Calibri", color=ink, bold=key in {"Symbol", "Status"}
+                )
+                cell.fill = PatternFill("solid", fgColor=fill)
+                cell.alignment = Alignment(
+                    horizontal="right" if cell.data_type == "n" else "left",
+                    vertical="center",
+                    indent=1,
+                    wrap_text=key in {"Notes", "Company", "Sector"},
+                )
+            sheet.row_dimensions[number].height = height
+        _screen_guide(writer.book, screener_df, preset, demo)
+    return str(path.resolve())
 
 
 def export_to_csv(data: pd.DataFrame, output_path: str) -> str:

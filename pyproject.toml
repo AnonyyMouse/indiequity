@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "indiequity"
-version = "0.5.0"
+version = "0.6.0"
 description = "Indian equity research toolkit for NSE/BSE fundamental analysis, ratios, screening, and DCF valuation."
 readme = "README.md"
 authors = [
@@ -62,6 +62,9 @@ dev = [
 
 [project.scripts]
 indiequity = "indiequity.cli:app"
+
+[tool.setuptools.package-data]
+indiequity = ["filings-demo.csv"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

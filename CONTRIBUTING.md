@@ -4,6 +4,14 @@ Financial analysts, students and Python developers are welcome. Look through [op
 
 See [starter tasks and worked examples](docs/GOOD_FIRST_ISSUES.md) for a focused first contribution.
 
+## Bring an example from a feed
+
+Start with the [four fictional receipts](src/indiequity/filings-demo.csv). Run `indiequity filings --demo --sources NSE` and confirm it prints `[]`. Repeat without the feed restriction to see why the result changes. The [notebook](notebooks/filings_asof.ipynb) explains both outputs.
+
+- For a timing bug, [report two or three invented rows](https://github.com/AnonyyMouse/indiequity/issues/new?template=filings.md), your feed list, the cutoff and what should appear. Leave out broker exports and private data.
+- For a new format, open an issue with its public specification, an invented example and the mapping to the nine columns. Explain which timestamp is available and how versions are ordered. Disclose any affiliation. Start with an offline conversion example and one test before adding dependencies or live integrations.
+- [Issue #14](https://github.com/AnonyyMouse/indiequity/issues/14) has a worked two-quarter example. Use `python -m pytest -q tests/test_filings.py` to run the existing snapshot tests.
+
 ## Report a calculation problem
 
 Include the output of `indiequity --version`, your Python version, the command or function, the exchange suffix and the fiscal period. Explain what you expected and show the arithmetic. A short synthetic example is often enough. Leave out account details, portfolios, API keys and data you cannot redistribute.

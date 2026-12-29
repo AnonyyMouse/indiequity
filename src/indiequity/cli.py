@@ -6,11 +6,14 @@ Commands:
 - indiequity ratios <ticker> [--json]
 - indiequity dupont <ticker>
 - indiequity dcf <ticker> [--growth ...] [--wacc ...] [--scenarios | --reverse] [--json]
+- indiequity filings [HISTORY] [--as-of ... --sources ... | --demo]
 - indiequity screen [--preset ...]
 - indiequity export <ticker>
 - indiequity chart <ticker>
 """
 
+import csv
+import json
 import math
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
@@ -48,6 +51,7 @@ from indiequity.export import (
     export_screener_to_excel,
     export_to_excel,
 )
+from indiequity.filings import _read_events, demo_filings, filings_asof
 from indiequity.json_output import report_json
 from indiequity.ratios import calculate_ratios
 from indiequity.screener import (
@@ -376,6 +380,44 @@ def dcf(
     for w in res.warnings:
         if w not in profile.data_quality_warnings:
             console.print(f"[bold yellow]⚠️ Note:[/bold yellow] [dim]{w}[/dim]")
+
+
+@app.command()
+def filings(
+    history: Annotated[
+        Path | None, typer.Argument(help="Local CSV of versioned filing receipts.")
+    ] = None,
+    as_of: Annotated[
+        str | None, typer.Option("--as-of", help="Inclusive cutoff with UTC offset.")
+    ] = None,
+    sources: Annotated[
+        str | None, typer.Option("--sources", help="Comma-separated feed names.")
+    ] = None,
+    demo: bool = typer.Option(False, "--demo", help="Replay synthetic NSE/BSE receipts."),
+):
+    """Print a filing snapshot as a JSON array, preserving CSV values as text."""
+    if (history is None) != demo:
+        raise typer.BadParameter("Supply one CSV file or use --demo.")
+    if demo:
+        if as_of is None:
+            as_of = "2026-05-21T09:15:00+05:30"
+        if sources is None:
+            sources = "NSE,BSE"
+    elif as_of is None or sources is None:
+        raise typer.BadParameter("A CSV requires both --as-of and --sources.")
+    try:
+        if history is None:
+            events = demo_filings()
+        else:
+            with history.open(encoding="utf-8-sig", newline="") as stream:
+                events = _read_events(stream)
+        snapshot = filings_asof(
+            events, as_of, sources=[part.strip() for part in sources.split(",")]
+        )
+    except (csv.Error, ValueError, OSError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    typer.echo(json.dumps(snapshot.to_dict("records"), ensure_ascii=False))
 
 
 @app.command()

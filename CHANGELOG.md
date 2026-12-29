@@ -2,6 +2,13 @@
 
 All notable changes to `indiequity` will be documented in this file.
 
+## [0.6.0] - 2026-12-29
+
+### Added
+
+- Replay a local filing history with `indiequity filings` or `filings_asof` in Python. Select feeds and a cutoff with an explicit UTC offset. The snapshot keeps standalone figures separate from consolidated ones and uses only revisions received by that time.
+- Try `indiequity filings --demo` and the [worked notebook](https://github.com/AnonyyMouse/indiequity/blob/main/notebooks/filings_asof.ipynb) with two synthetic feeds. The example illustrates a late delivery and a later correction. The package does not supply historical filing timestamps or a trading calendar.
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

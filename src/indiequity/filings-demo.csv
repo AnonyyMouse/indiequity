@@ -1,0 +1,5 @@
+symbol,period_start,period_end,scope,metric,revision,source,received_at,value
+DEMO,2025-04-01,2026-03-31,consolidated,revenue_inr_cr,1,BSE,2026-05-21T09:12:00+05:30,100
+DEMO,2025-04-01,2026-03-31,consolidated,revenue_inr_cr,1,NSE,2026-05-21T09:17:00+05:30,100
+DEMO,2025-04-01,2026-03-31,standalone,revenue_inr_cr,1,NSE,2026-05-21T09:17:00+05:30,72
+DEMO,2025-04-01,2026-03-31,consolidated,revenue_inr_cr,2,NSE,2026-06-11T10:00:00+05:30,96

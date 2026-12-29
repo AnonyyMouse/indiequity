@@ -28,3 +28,29 @@ def test_offline_quickstart(tmp_path, monkeypatch):
     assert result["roe"] == 0.1
     assert not result["passed"]
     assert "2025-03-31" in result["warning"]
+
+
+def test_filing_replay_runs_offline_with_published_examples(
+    monkeypatch, tmp_path, capsys
+):
+    """Check every saved result so GitHub readers see the same thing as a local run."""
+    import subprocess
+
+    path = Path(__file__).resolve().parents[1] / "notebooks/filings_asof.ipynb"
+
+    def offline(*args, **kwargs):
+        raise AssertionError("The installed example must work offline")
+
+    monkeypatch.setattr(subprocess, "check_call", offline)
+    monkeypatch.setattr(data.yf, "Ticker", offline)
+    monkeypatch.chdir(tmp_path)
+    namespace = {}
+    for cell in json.loads(path.read_text(encoding="utf-8"))["cells"]:
+        if cell["cell_type"] == "code":
+            code = compile("".join(cell["source"]), f"{path.name}#{cell['id']}", "exec")
+            exec(code, namespace)
+            expected = "".join("".join(out["text"]) for out in cell["outputs"])
+            assert capsys.readouterr().out.split() == expected.split()
+    assert namespace["snapshot"](namespace["my_cutoff"], {"BSE"}) == {
+        "consolidated": "100"
+    }

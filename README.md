@@ -4,9 +4,9 @@
 [![PyPI version](https://img.shields.io/pypi/v/indiequity.svg)](https://pypi.org/project/indiequity/)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Screen an NSE or BSE watchlist from Python or the terminal. See which companies meet your filters, which miss a threshold and which need better data. Export the full list to Excel or CSV, inspect the inputs behind a ratio or compare cash flow scenarios in rupees.
+Screen an NSE or BSE watchlist from Python or the terminal. See which companies meet your filters, which miss a threshold and which need better data. Export the full list to Excel or CSV, inspect the inputs behind a ratio or compare cash flow scenarios in rupees. For historical research, replay the filing versions your feeds delivered by a chosen time.
 
-**[Download the example workbook](https://raw.githubusercontent.com/AnonyyMouse/indiequity/main/docs/watchlist-demo.xlsx)** · [Sample watchlist CSV](https://raw.githubusercontent.com/AnonyyMouse/indiequity/main/docs/watchlist.csv) · [Offline notebook](https://github.com/AnonyyMouse/indiequity/blob/main/notebooks/quickstart_tutorial.ipynb)
+**[Replay a filing in Colab](https://colab.research.google.com/github/AnonyyMouse/indiequity/blob/main/notebooks/filings_asof.ipynb)** · **[Download the example workbook](https://raw.githubusercontent.com/AnonyyMouse/indiequity/main/docs/watchlist-demo.xlsx)** · [Sample watchlist CSV](https://raw.githubusercontent.com/AnonyyMouse/indiequity/main/docs/watchlist.csv) · [Offline notebook](https://github.com/AnonyyMouse/indiequity/blob/main/notebooks/quickstart_tutorial.ipynb)
 
 The workbook compares three synthetic companies. Each has ₹400 crore of equity and meets the same profitability, interest coverage and size filters. Only debt changes.
 
@@ -21,12 +21,41 @@ The workbook compares three synthetic companies. Each has ₹400 crore of equity
 Use Python 3.10 or later in a virtual environment. Install or upgrade from [PyPI](https://pypi.org/project/indiequity/).
 
 ```bash
-python -m pip install --upgrade "indiequity>=0.5.0"
+python -m pip install --upgrade "indiequity>=0.6.0"
 indiequity --version
 indiequity screen --demo --export demo.xlsx
 ```
 
 The demo runs offline. Open **Screener Results** and filter by **Status**. The **Screen guide** tab explains the thresholds and units. A **FAIL** row can also have missing values. An **ERROR** row means the lookup or calculation failed. Check **Notes** for details.
+
+## Which filing could a backtest see at 09:15?
+
+A fictional issuer reports ₹100 crore in consolidated revenue. The BSE feed delivers the number at 09:12 IST, the NSE feed at 09:17. A later filing changes the number to ₹96 crore. [Run in Colab](https://colab.research.google.com/github/AnonyyMouse/indiequity/blob/main/notebooks/filings_asof.ipynb) or [read the results on GitHub](https://github.com/AnonyyMouse/indiequity/blob/main/notebooks/filings_asof.ipynb).
+
+```python
+import indiequity as ie
+
+events = ie.demo_filings()
+cutoff = "2026-05-21T09:15:00+05:30"
+assert ie.filings_asof(events, cutoff, sources={"NSE"}).empty
+both = ie.filings_asof(events, cutoff, sources={"NSE", "BSE"})
+assert both["value"].tolist() == ["100"]
+```
+
+Use the [example CSV](https://raw.githubusercontent.com/AnonyyMouse/indiequity/main/src/indiequity/filings-demo.csv) as a template for a local history.
+
+```bash
+indiequity filings --demo
+indiequity filings --demo --sources NSE
+indiequity filings filings-demo.csv --as-of 2026-06-11T10:00:00+05:30 --sources NSE,BSE
+```
+
+- The CLI prints a JSON array. An empty array means no matching receipts yet. CSV amounts stay as decimal text to preserve precision. Invalid input exits with code 2.
+- Each row covers one issuer, period start and end, scope and metric including units. Use the nine example columns, ISO date strings, exact feed names and receipt times with UTC offsets. Use the same nonnegative integer revision for copies on different feeds. Increase it for a correction. A conflicting value for the same visible revision raises an error.
+- At an inclusive cutoff the highest received revision wins. A late copy of the original cannot undo a correction. For duplicates the earliest receipt wins, then the source name and input order.
+- Supply your own version history and the time each observation reached your process. Allow for processing delays when choosing a cutoff. This tool cannot recover past filings from today's feed or decide which trading session to use.
+
+**Have a different format?** [Share invented rows](https://github.com/AnonyyMouse/indiequity/issues/new?template=filings.md) or [help turn a wide quarterly table into a filing history](https://github.com/AnonyyMouse/indiequity/issues/14).
 
 ## Run your own watchlist
 

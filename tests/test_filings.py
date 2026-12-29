@@ -149,3 +149,35 @@ def test_cli_demo_and_local_file_preserve_symbols_and_amounts(tmp_path):
     assert runner.invoke(app, args).exit_code == 2
     path.write_text(events.to_csv(index=False) + "one,short,row\n", encoding="utf-8")
     assert runner.invoke(app, args).exit_code == 2
+
+
+def test_quarterly_comparative_example_preserves_original_revision():
+    from docs.quarterly_comparatives import demo_history
+
+    history = demo_history()
+    original = history.copy()
+    assert history["symbol"].tolist() == ["DEMO"] * 3
+    assert history["scope"].tolist() == ["consolidated"] * 3
+    assert history["metric"].tolist() == ["revenue_inr_cr"] * 3
+    assert history["source"].tolist() == ["NSE"] * 3
+    assert history["period_start"].tolist() == [
+        "2025-04-01", "2025-04-01", "2026-04-01"
+    ]
+    assert history["received_at"].tolist() == [
+        "2025-07-25T18:00:00+05:30",
+        "2026-07-24T18:00:00+05:30",
+        "2026-07-24T18:00:00+05:30",
+    ]
+    assert history["revision"].tolist() == [1, 2, 1]
+
+    before = "2026-07-24T17:59:00+05:30"
+    after = "2026-07-24T18:00:00+05:30"
+
+    def snapshot(cutoff):
+        rows = filings_asof(history, cutoff, sources={"NSE"})
+        return dict(zip(rows["period_end"], rows["value"]))
+
+    assert snapshot(before) == {"2025-06-30": "100"}
+    assert snapshot(after) == {"2025-06-30": "96", "2026-06-30": "120"}
+    assert snapshot(before) == {"2025-06-30": "100"}
+    pd.testing.assert_frame_equal(history, original)

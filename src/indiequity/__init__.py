@@ -62,6 +62,7 @@ from indiequity.export import (
     export_to_csv,
     export_to_excel,
 )
+from indiequity.filings import demo_filings, filings_asof
 from indiequity.ratios import (
     CapitalStructure,
     RatioMetrics,
@@ -79,7 +80,7 @@ from indiequity.screener import (
 )
 from indiequity.watchlist import parse_symbols, read_watchlist
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 __author__ = "AnonyyMouse"
 
 __all__ = [
@@ -94,6 +95,8 @@ __all__ = [
     "resolve_ticker",
     "parse_symbols",
     "read_watchlist",
+    "demo_filings",
+    "filings_asof",
     "FinancialCache",
     "BusinessCategory",
     "classify_business",

@@ -2,3 +2,4 @@ include notebooks/quickstart_tutorial.ipynb
 include tests/conftest.py
 include docs/filing_windows.py
 include docs/watchlist.csv
+include notebooks/filings_asof.ipynb
